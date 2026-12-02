@@ -90,7 +90,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
   const handleDownloadJson = () => {
     const data = JSON.stringify(
       {
-        app: 'VeloxDNS',
+        app: 'Oyrus dnst',
         exportedAt: new Date().toISOString(),
         profiles,
       },
@@ -101,7 +101,7 @@ export const ProfilesView: React.FC<ProfilesViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `veloxdns-config-${new Date().toISOString().slice(0, 10)}.dnstt.json`;
+    a.download = `oyrus-dnst-config-${new Date().toISOString().slice(0, 10)}.dnstt.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

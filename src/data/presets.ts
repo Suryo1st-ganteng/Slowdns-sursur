@@ -206,7 +206,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "id.veloxdns.tunnel"
+        applicationId = "id.oyrus.dnst"
         minSdk = 31
         targetSdk = 34
         versionCode = 1
@@ -319,11 +319,12 @@ class SlowDnsVpnService : VpnService() {
         scope.launch {
             try {
                 val builder = Builder()
-                    .setSession("VeloxDNS")
-                    .setMtu(1232)
-                    .addAddress("10.8.0.2", 24)
+                    .setSession("Oyrus dnst")
+                    .setMtu(1500)
+                    .addAddress("198.18.0.1", 24)
                     .addDnsServer("1.1.1.1")
                     .addRoute("0.0.0.0", 0)
+                    .addDisallowedApplication(packageName)
                 tunInterface = builder.establish()
                 retryAttempt = 0
                 notifyState("Terhubung (SlowDNS RX)", "Tunnel aktif · Hemat RAM")
@@ -354,7 +355,7 @@ class SlowDnsVpnService : VpnService() {
     }
 
     private fun createNotificationChannel() {
-        val ch = NotificationChannel("velox_status", "Status Tunnel", NotificationManager.IMPORTANCE_HIGH)
+        val ch = NotificationChannel("oyrus_dnst_status", "Status Tunnel Oyrus dnst", NotificationManager.IMPORTANCE_HIGH)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
@@ -363,7 +364,7 @@ class SlowDnsVpnService : VpnService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, "velox_status")
+        return NotificationCompat.Builder(this, "oyrus_dnst_status")
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)

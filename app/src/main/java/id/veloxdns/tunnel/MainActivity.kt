@@ -30,6 +30,12 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         if (result.resultCode == RESULT_OK) {
             pendingConfigJson?.let { startVpnService(it) }
+        } else {
+            SlowDnsVpnService.updateSnapshot(
+                state = "error",
+                detail = "Izin koneksi VPN ditolak oleh pengguna.",
+                activeDns = ""
+            )
         }
         pendingConfigJson = null
     }
@@ -95,6 +101,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startVpnService(configJson: String) {
+        SlowDnsVpnService.updateSnapshot(
+            state = "connecting",
+            detail = "Memulai layanan Oyrus dnst VPN...",
+            activeDns = ""
+        )
         val intent = Intent(this, SlowDnsVpnService::class.java).apply {
             action = SlowDnsVpnService.ACTION_START
             putExtra(SlowDnsVpnService.EXTRA_CONFIG_JSON, configJson)
@@ -129,6 +140,11 @@ class MainActivity : AppCompatActivity() {
                 startService(intent)
             }
             return true
+        }
+
+        @JavascriptInterface
+        fun getTunnelStatusJson(): String {
+            return SlowDnsVpnService.snapshot.toJson()
         }
     }
 

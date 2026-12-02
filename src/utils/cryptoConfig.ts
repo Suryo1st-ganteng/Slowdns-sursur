@@ -63,7 +63,7 @@ export async function exportProfileString(
 ): Promise<string> {
   const payload = JSON.stringify({
     v: 2,
-    app: 'VeloxDNS',
+    app: 'Oyrus dnst',
     profile,
   });
 

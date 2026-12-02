@@ -68,7 +68,7 @@ export const ActivityView: React.FC<ActivityViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `veloxdns-logs-${new Date().toISOString().slice(0, 10)}.log`;
+    a.download = `oyrus-dnst-logs-${new Date().toISOString().slice(0, 10)}.log`;
     a.click();
     URL.revokeObjectURL(url);
   };

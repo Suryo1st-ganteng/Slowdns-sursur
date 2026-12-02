@@ -8,11 +8,15 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "id.veloxdns.tunnel"
+        applicationId = "id.oyrus.dnst"
         minSdk = 31
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -22,12 +26,12 @@ android {
             enableV3Signing = true
         }
         create("release") {
-            val keystoreFile = file("veloxdns-release.jks")
+            val keystoreFile = file("oyrus-release.jks")
             if (keystoreFile.exists()) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("VELOX_KEYSTORE_PASS") ?: "veloxdns2026"
-                keyAlias = System.getenv("VELOX_KEY_ALIAS") ?: "veloxdns"
-                keyPassword = System.getenv("VELOX_KEY_PASS") ?: "veloxdns2026"
+                storePassword = System.getenv("OYRUS_KEYSTORE_PASS") ?: "oyrusdnst2026"
+                keyAlias = System.getenv("OYRUS_KEY_ALIAS") ?: "oyrusdnst"
+                keyPassword = System.getenv("OYRUS_KEY_PASS") ?: "oyrusdnst2026"
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -37,7 +41,7 @@ android {
 
     buildTypes {
         release {
-            val keystoreFile = file("veloxdns-release.jks")
+            val keystoreFile = file("oyrus-release.jks")
             signingConfig = if (keystoreFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
@@ -57,11 +61,16 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
-                "META-INF/*.kotlin_module"
+                "META-INF/*.kotlin_module",
+                "META-INF/INDEX.LIST",
+                "META-INF/DEPENDENCIES"
             )
         }
     }
@@ -77,6 +86,8 @@ android {
 }
 
 dependencies {
+    implementation(files("libs/hev-socks5-tunnel.aar"))
+    implementation("com.github.mwiede:jsch:2.28.8")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.2")

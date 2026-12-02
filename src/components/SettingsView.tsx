@@ -729,7 +729,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {!isInstalled && (isInstallable || isIOS) && (
             <div className="pt-3 border-t border-[#E6DCE1] dark:border-[#2E242A] flex items-center justify-between gap-3">
               <p className="text-xs text-[#5C4D54] dark:text-[#B8A8B0]">
-                Pasang VeloxDNS sebagai aplikasi mandiri di perangkat Anda
+                Pasang Oyrus dnst sebagai aplikasi mandiri di perangkat Anda
               </p>
               {isInstallable ? (
                 <button

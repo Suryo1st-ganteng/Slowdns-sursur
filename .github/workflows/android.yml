@@ -1,4 +1,4 @@
-name: Android CI (Build APK Android 12+)
+name: Android CI (Build Oyrus dnst APK Android 12+)
 
 on:
   push:
@@ -30,11 +30,59 @@ jobs:
           cp -r dist/* app/src/main/assets/
           rm -rf app/src/main/assets/assets/aistudio
 
+      - name: Setup Go 1.23 (for dnstt-client)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Build dnstt-client Native Binaries (arm64-v8a & armeabi-v7a)
+        run: |
+          rm -rf /tmp/dnstt
+          git clone --depth 1 https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt || git clone --depth 1 https://repo.or.cz/dnstt.git /tmp/dnstt
+          cat <<'EOF' > /tmp/dnstt/dnstt-client/android_dns.go
+          package main
+
+          import (
+              "context"
+              "net"
+              "time"
+          )
+
+          func init() {
+              net.DefaultResolver = &net.Resolver{
+                  PreferGo: true,
+                  Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+                      d := net.Dialer{Timeout: 5 * time.Second}
+                      return d.DialContext(ctx, "udp", "1.1.1.1:53")
+                  },
+              }
+          }
+          EOF
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a"
+          cd /tmp/dnstt
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" ./dnstt-client
+          CGO_ENABLED=0 GOOS=android GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" ./dnstt-client
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/"*"/libdnstt.so"
+
       - name: Setup JDK 17 (Required for AGP 8+)
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Download hev-socks5-tunnel AAR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p app/libs
+          AAR_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/heiher/hev-socks5-tunnel/releases?per_page=5" \
+            | node -e "const releases=JSON.parse(require('fs').readFileSync(0,'utf8')); for(const r of releases){const a=(r.assets||[]).find(x=>/\.aar$/i.test(x.name)); if(a){console.log(a.browser_download_url); process.exit(0);}} process.exit(1);")
+          echo "Downloading AAR: $AAR_URL"
+          curl -fL "$AAR_URL" -o app/libs/hev-socks5-tunnel.aar
+          ls -lh app/libs/hev-socks5-tunnel.aar
+          mkdir -p /tmp/aar-check
+          unzip -o -q app/libs/hev-socks5-tunnel.aar classes.jar -d /tmp/aar-check
+          javap -cp /tmp/aar-check/classes.jar hev.htproxy.TProxyService
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -43,19 +91,16 @@ jobs:
 
       - name: Generate Release Signing Keystore
         run: |
-          rm -f app/veloxdns-release.jks
+          rm -f app/oyrus-release.jks
           keytool -genkeypair -v \
-            -keystore app/veloxdns-release.jks \
-            -alias veloxdns \
+            -keystore app/oyrus-release.jks \
+            -alias oyrusdnst \
             -keyalg RSA \
             -keysize 2048 \
             -validity 10000 \
-            -storepass veloxdns2026 \
-            -keypass veloxdns2026 \
-            -dname "CN=VeloxDNS, OU=Mobile, O=VeloxDNS, L=Jakarta, ST=ID, C=ID"
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+            -storepass oyrusdnst2026 \
+            -keypass oyrusdnst2026 \
+            -dname "CN=Oyrus dnst, OU=Mobile, O=Oyrus dnst, L=Jakarta, ST=ID, C=ID"
 
       - name: Build Signed Android 12+ APK
         run: gradle assembleRelease --no-daemon
@@ -70,11 +115,11 @@ jobs:
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
           "$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH" | head -n 15
           mkdir -p dist-apk
-          cp "$APK_PATH" dist-apk/VeloxDNS-v1.0.0-Android12.apk
+          cp "$APK_PATH" dist-apk/Oyrus-dnst-v1.1.0-Android12.apk
 
       - name: Upload Signed APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VeloxDNS-v1.0.0-Android12
-          path: dist-apk/VeloxDNS-v1.0.0-Android12.apk
+          name: Oyrus-dnst-v1.1.0-Android12
+          path: dist-apk/Oyrus-dnst-v1.1.0-Android12.apk
           if-no-files-found: error

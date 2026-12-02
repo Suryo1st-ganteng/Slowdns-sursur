@@ -87,7 +87,7 @@ async function probeDnsServer(
         method: 'GET',
         headers: {
           Accept: 'application/dns-json, application/dns-message',
-          'User-Agent': 'VeloxDNS-Probe/1.0',
+          'User-Agent': 'OyrusDnst-Probe/1.0',
         },
         signal: controller.signal,
       });
@@ -261,7 +261,7 @@ async function probeDnsServer(
 }
 
 app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({ ok: true, service: 'veloxdns-control', timestamp: new Date().toISOString() });
+  res.json({ ok: true, service: 'oyrus-dnst-control', timestamp: new Date().toISOString() });
 });
 
 app.post('/api/dns-probe', async (req: Request, res: Response) => {
@@ -388,7 +388,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`VeloxDNS server listening on http://0.0.0.0:${port}`);
+    console.log(`Oyrus dnst server listening on http://0.0.0.0:${port}`);
   });
 }
 

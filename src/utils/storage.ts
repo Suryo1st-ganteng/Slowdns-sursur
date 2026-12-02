@@ -93,7 +93,7 @@ export function loadLogs(): ActivityLogEntry[] {
           timestamp: new Date().toISOString(),
           level: 'info',
           category: 'Sistem',
-          message: 'VeloxDNS engine siap (mode hemat memori 16 MB aktif)',
+          message: 'Oyrus dnst engine siap (mode hemat memori 16 MB aktif)',
           detail: 'Penyimpanan log lokal diaktifkan · Auto-reconnect siap memantau perubahan jaringan',
         },
       ];

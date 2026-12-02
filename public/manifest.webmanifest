@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "VeloxDNS — SlowDNS & DNSTT Tunnel",
-  "short_name": "VeloxDNS",
+  "name": "Oyrus dnst — SlowDNS & DNSTT Tunnel",
+  "short_name": "Oyrus dnst",
   "description": "Aplikasi Android ringan untuk SlowDNS & DNSTT tunneling dengan kustomisasi DNS, UDP forwarder, autentikasi token, dan auto-reconnect.",
   "start_url": "/",
   "scope": "/",

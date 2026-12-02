@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VeloxDNS"
+rootProject.name = "OyrusDnst"
 include(":app")

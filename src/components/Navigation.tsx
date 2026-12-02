@@ -61,9 +61,12 @@ export const Navigation: React.FC<NavigationProps> = ({
             e.preventDefault();
             onSelectTab('beranda');
           }}
-          className="font-display text-lg font-bold tracking-tight text-[#1E161A] dark:text-[#F4ECEF] whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-[#1E161A] dark:text-[#F4ECEF] whitespace-nowrap shrink-0"
         >
-          VeloxDNS
+          <span className="w-7 h-7 rounded-lg bg-[#22171D] border border-[#7A4459]/70 flex items-center justify-center text-sm font-extrabold text-[#E8A0B8] shadow-xs">
+            S
+          </span>
+          <span>Oyrus dnst</span>
         </a>
 
         <nav className="flex items-center gap-7" aria-label="Navigasi utama">
@@ -103,9 +106,12 @@ export const Navigation: React.FC<NavigationProps> = ({
 
       {/* Mobile Top App Bar (compact 52px) */}
       <header className="lg:hidden sticky top-0 z-30 h-[52px] px-4 flex items-center justify-between gap-3 bg-white/95 dark:bg-[#181316]/95 backdrop-blur-md border-b border-[#E6DCE1] dark:border-[#2E242A]">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-6 h-6 rounded-md bg-[#22171D] border border-[#7A4459]/70 flex items-center justify-center text-xs font-extrabold text-[#E8A0B8] shrink-0">
+            S
+          </span>
           <span className="font-display text-base font-bold text-[#1E161A] dark:text-[#F4ECEF] whitespace-nowrap shrink-0">
-            VeloxDNS
+            Oyrus dnst
           </span>
           <span className="text-[#9E8B95] dark:text-[#6E5C66]" aria-hidden="true">
             ·

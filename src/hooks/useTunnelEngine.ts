@@ -15,6 +15,7 @@ interface VeloxAndroidBridge {
   isNativeAndroid?: () => boolean;
   startTunnel?: (configJson: string) => boolean;
   stopTunnel?: () => boolean;
+  getTunnelStatusJson?: () => string;
 }
 
 declare global {
@@ -282,6 +283,9 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
   const baseLatencyRef = useRef(42);
   const dropSimulationRef = useRef(false);
   const prevProfileIdRef = useRef(profile.id);
+  const prevNativeStatusRef = useRef<string>('disconnected');
+  const prevNativeRxRef = useRef<number>(0);
+  const prevNativeTxRef = useRef<number>(0);
 
   useEffect(() => {
     stateRef.current = connectionState;
@@ -315,10 +319,10 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         Notification.permission === 'granted'
       ) {
         try {
-          new Notification(`VeloxDNS — ${title}`, {
+          new Notification(`Oyrus dnst — ${title}`, {
             body,
             icon: '/pwa-192x192.png',
-            tag: 'veloxdns-network-status',
+            tag: 'oyrus-dnst-network-status',
           });
         } catch {
           // Ignore browser notification restrictions inside iframes
@@ -456,6 +460,17 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         return;
       }
 
+      if (isNativeAndroidRuntime() && !profile.sshUsername.trim()) {
+        setConnectionState('error');
+        emitNotification(
+          'Akun SSH Belum Lengkap',
+          'Isi Username SSH terlebih dahulu agar seluruh aplikasi dapat terhubung ke tunnel.',
+          'error',
+          'Konfigurasi'
+        );
+        return;
+      }
+
       if (!isValidHexKey(profile.publicKey)) {
         setConnectionState('error');
         emitNotification(
@@ -585,7 +600,18 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         if (manualDisconnectRef.current) return;
 
         if (isNativeAndroidRuntime()) {
+          prevNativeStatusRef.current = 'connecting';
+          prevNativeRxRef.current = 0;
+          prevNativeTxRef.current = 0;
+          setConnectionState('connecting');
           window.VeloxAndroid?.startTunnel?.(JSON.stringify(profile));
+          onAddLog(
+            'info',
+            'Koneksi',
+            `Memulai VPN sistem Android (Oyrus dnst) untuk ${profile.name}`,
+            `Menyiapkan dnstt + SSH + tun2socks via ${profile.dnsServer}`
+          );
+          return;
         }
 
         baseLatencyRef.current = Math.max(15, Math.min(280, data.latencyMs || 44));
@@ -883,11 +909,98 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     };
   }, [emitNotification, executeConnect, scheduleReconnect, settings.autoReconnect.enabled, settings.notifications.onNetworkChange]);
 
-  // Real-time 1-second telemetry & throughput sampler
+  // Real-time 1-second telemetry & native Android VPN status sync
   useEffect(() => {
     const interval = window.setInterval(() => {
       const now = new Date();
       const timeLabel = now.toTimeString().slice(0, 8);
+
+      if (isNativeAndroidRuntime() && window.VeloxAndroid?.getTunnelStatusJson) {
+        try {
+          const raw = window.VeloxAndroid.getTunnelStatusJson();
+          const nativeStatus = JSON.parse(raw) as {
+            state?: string;
+            detail?: string;
+            activeDns?: string;
+            failover?: boolean;
+            rxBytes?: number;
+            txBytes?: number;
+          };
+          const nState = nativeStatus.state || 'disconnected';
+          const rxTotal = Number(nativeStatus.rxBytes || 0);
+          const txTotal = Number(nativeStatus.txBytes || 0);
+          const rxKbps = Number((Math.max(0, rxTotal - prevNativeRxRef.current) / 1024).toFixed(1));
+          const txKbps = Number((Math.max(0, txTotal - prevNativeTxRef.current) / 1024).toFixed(1));
+          prevNativeRxRef.current = rxTotal;
+          prevNativeTxRef.current = txTotal;
+
+          if (nState !== prevNativeStatusRef.current) {
+            prevNativeStatusRef.current = nState;
+            if (nState === 'connected') {
+              setConnectionState('connected');
+              emitNotification(
+                'Tunnel Terhubung',
+                `${profile.name} · Seluruh aplikasi aktif via ${nativeStatus.activeDns || profile.dnsServer}`,
+                'success',
+                'Koneksi',
+                nativeStatus.detail
+              );
+            } else if (nState === 'connecting') {
+              setConnectionState('connecting');
+            } else if (nState === 'reconnecting') {
+              setConnectionState('reconnecting');
+              if (!manualDisconnectRef.current && settings.notifications.onDisconnect) {
+                emitNotification(
+                  'Koneksi Terputus',
+                  nativeStatus.detail || 'Menghubungkan ulang VPN...',
+                  'warning',
+                  'Auto-Reconnect'
+                );
+              }
+            } else if (nState === 'error') {
+              setConnectionState('error');
+              emitNotification(
+                'Koneksi Gagal',
+                nativeStatus.detail || 'Gagal membangun VPN SlowDNS.',
+                'error',
+                'Koneksi'
+              );
+            } else if (nState === 'disconnected' && stateRef.current !== 'disconnected') {
+              setConnectionState('disconnected');
+            }
+          }
+
+          if (nState === 'connected') {
+            setStats((prev) => ({
+              ...prev,
+              rxKbps,
+              txKbps,
+              totalRxBytes: rxTotal,
+              totalTxBytes: txTotal,
+              latencyMs: baseLatencyRef.current,
+              jitterMs: 3,
+              activeDnsServer: nativeStatus.activeDns || prev.activeDnsServer,
+              failoverActive: Boolean(nativeStatus.failover),
+              uptimeSec: prev.uptimeSec + 1,
+              activeSessions: profile.sessions,
+              ramUsageMb: settings.lowMemory.enabled ? 13.8 : 19.2,
+            }));
+            setTrafficHistory((prev) => [
+              ...prev.slice(-29),
+              { time: timeLabel, rxKbps, txKbps, latencyMs: baseLatencyRef.current },
+            ]);
+          } else {
+            setTrafficHistory((prev) => [
+              ...prev.slice(-29),
+              { time: timeLabel, rxKbps: 0, txKbps: 0, latencyMs: 0 },
+            ]);
+          }
+          return;
+        } catch {
+          // fallback if JSON bridge unavailable
+        }
+      }
+
       const isConn = stateRef.current === 'connected';
 
       if (isConn) {
@@ -924,7 +1037,15 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [profile.kcpWindow, profile.sessions]);
+  }, [
+    emitNotification,
+    profile.dnsServer,
+    profile.kcpWindow,
+    profile.name,
+    profile.sessions,
+    settings.lowMemory.enabled,
+    settings.notifications.onDisconnect,
+  ]);
 
   useEffect(() => {
     return () => clearReconnectTimer();
@@ -949,7 +1070,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     triggerTestNotification: () =>
       emitNotification(
         'Notifikasi Uji Coba',
-        'Sistem notifikasi status jaringan VeloxDNS aktif dan siap.',
+        'Sistem notifikasi status jaringan Oyrus dnst aktif dan siap.',
         'info',
         'Sistem'
       ),
