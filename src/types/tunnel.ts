@@ -1,6 +1,16 @@
 export type TunnelMode = 'Standard' | 'HCR';
 export type TunnelMethod = 'Payload' | 'Enhanced' | 'TLS' | 'SlowDNS';
-export type SlowDnsType = 'RX' | 'DNSTT' | 'DoH' | 'DoT';
+export type SlowDnsType =
+  | 'Otomatis'
+  | 'TXT'
+  | 'NULL'
+  | 'ST'
+  | 'FT'
+  | 'RX'
+  | 'VX'
+  | 'DNSTT'
+  | 'DoH'
+  | 'DoT';
 
 export type EncryptionProtocol =
   | 'Noise_IKpsk2 (ChaCha20-Poly1305)'
@@ -39,6 +49,8 @@ export interface TunnelProfile {
   method: TunnelMethod;
   slowDnsType: SlowDnsType;
   dnsServer: string;
+  fallbackDnsServers: string[];
+  dnsFailoverEnabled: boolean;
   nameserver: string;
   publicKey: string;
   sshHost: string;
@@ -126,6 +138,8 @@ export interface TunnelStats {
   calibratedQname: number;
   calibratedEdns0: number;
   activeCipher: string;
+  activeDnsServer: string;
+  failoverActive: boolean;
 }
 
 export interface HeadsUpNotification {

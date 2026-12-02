@@ -15,7 +15,14 @@ export function loadProfiles(): TunnelProfile[] {
     const raw = localStorage.getItem(KEYS.PROFILES);
     if (!raw) return DEFAULT_PROFILES;
     const parsed = JSON.parse(raw) as TunnelProfile[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_PROFILES;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_PROFILES;
+    return parsed.map((p) => ({
+      ...p,
+      fallbackDnsServers: Array.isArray(p.fallbackDnsServers)
+        ? p.fallbackDnsServers
+        : ['8.8.8.8', 'https://cloudflare-dns.com/dns-query'],
+      dnsFailoverEnabled: p.dnsFailoverEnabled ?? true,
+    }));
   } catch {
     return DEFAULT_PROFILES;
   }

@@ -222,20 +222,32 @@ export default function App() {
         onOpenLogs={() => setActiveTab('aktivitas')}
       />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:py-8">
         {activeTab === 'beranda' && (
           <HomeView
             profile={activeProfile}
+            profiles={profiles}
+            activeProfileId={activeProfile.id}
             settings={settings}
             connectionState={engine.connectionState}
             stats={engine.stats}
             trafficHistory={engine.trafficHistory}
             probeResult={engine.probeResult}
+            batchProbeResults={engine.batchProbeResults}
             isProbing={engine.isProbing}
+            onSelectProfile={(id) => {
+              setActiveProfileId(id);
+              const found = profiles.find((p) => p.id === id);
+              if (found) addLog('info', 'Konfigurasi', `Beralih cepat ke akun "${found.name}"`);
+            }}
+            onAddProfile={handleAddProfile}
+            onDuplicateProfile={handleDuplicateProfile}
+            onDeleteProfile={handleDeleteProfile}
             onUpdateProfile={handleUpdateProfile}
             onConnect={engine.connect}
             onDisconnect={engine.disconnect}
             onSimulateDrop={engine.simulateNetworkDrop}
+            onSimulateDnsFailover={engine.simulateDnsFailover}
             onRunDnsProbe={engine.runDnsProbe}
             onToggleTheme={handleToggleTheme}
             onOpenSettings={() => setActiveTab('pengaturan')}

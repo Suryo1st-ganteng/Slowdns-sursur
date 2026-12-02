@@ -22,6 +22,8 @@ interface ProbeRequestBody {
 
 interface HandshakeRequestBody {
   dnsServer?: string;
+  fallbackDnsServers?: string[];
+  dnsFailoverEnabled?: boolean;
   nameserver?: string;
   publicKey?: string;
   sshHost?: string;
@@ -277,9 +279,35 @@ app.post('/api/dns-probe', async (req: Request, res: Response) => {
   res.json(outcome);
 });
 
+app.post('/api/dns-probe-batch', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    servers?: string[];
+    nameserver?: string;
+    qnameLimit?: string;
+    edns0Limit?: string;
+  };
+  const servers = Array.isArray(body.servers)
+    ? body.servers.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
+    : [];
+  if (servers.length === 0) {
+    res.status(400).json({ ok: false, results: [], details: 'Daftar server DNS kosong.' });
+    return;
+  }
+  const results = await Promise.all(
+    servers.map((srv) =>
+      probeDnsServer(srv, body.nameserver || 'one.one.one.one', body.qnameLimit, body.edns0Limit)
+    )
+  );
+  res.json({ ok: true, results });
+});
+
 app.post('/api/tunnel/handshake', async (req: Request, res: Response) => {
   const body = (req.body || {}) as HandshakeRequestBody;
   const dnsServer = (body.dnsServer || '').trim();
+  const fallbackDnsServers = Array.isArray(body.fallbackDnsServers)
+    ? body.fallbackDnsServers.map((s) => String(s).trim()).filter(Boolean)
+    : [];
+  const dnsFailoverEnabled = body.dnsFailoverEnabled !== false;
   const nameserver = (body.nameserver || '').trim();
   const publicKey = (body.publicKey || '').trim();
   const sshHost = (body.sshHost || '').trim();
@@ -301,21 +329,43 @@ app.post('/api/tunnel/handshake', async (req: Request, res: Response) => {
     return;
   }
 
-  const probe = await probeDnsServer(dnsServer, nameserver, body.qnameLimit, body.edns0Limit);
+  let activeProbe = await probeDnsServer(dnsServer, nameserver, body.qnameLimit, body.edns0Limit);
+  let usedDnsServer = dnsServer;
+  let failoverTriggered = false;
+  let failoverReason = '';
+
+  if (!activeProbe.reachable && dnsFailoverEnabled && fallbackDnsServers.length > 0) {
+    const primaryReason = activeProbe.details;
+    for (const altServer of fallbackDnsServers) {
+      if (altServer === dnsServer) continue;
+      const altProbe = await probeDnsServer(altServer, nameserver, body.qnameLimit, body.edns0Limit);
+      if (altProbe.reachable) {
+        activeProbe = altProbe;
+        usedDnsServer = altServer;
+        failoverTriggered = true;
+        failoverReason = `DNS utama (${dnsServer}) tidak merespons: ${primaryReason}. Dialihkan ke ${altServer}.`;
+        break;
+      }
+    }
+  }
+
   const sessionId = `vx-${Math.random().toString(36).slice(2, 10)}`;
 
   res.json({
     ok: true,
     sessionId,
-    dnsReachable: probe.reachable,
-    latencyMs: probe.reachable ? probe.latencyMs : 48,
-    protocol: probe.protocol,
-    calibratedQname: probe.calibratedQname,
-    calibratedEdns0: probe.calibratedEdns0,
+    usedDnsServer,
+    failoverTriggered,
+    failoverReason,
+    dnsReachable: activeProbe.reachable,
+    latencyMs: activeProbe.reachable ? activeProbe.latencyMs : 48,
+    protocol: activeProbe.protocol,
+    calibratedQname: activeProbe.calibratedQname,
+    calibratedEdns0: activeProbe.calibratedEdns0,
     cipherSuite: body.encryptionProtocol || 'Noise_IKpsk2 (Curve25519 + ChaCha20-Poly1305)',
     udpForwarderReady: Boolean(body.udpEnabled),
     udpPort: body.udpPort || 7300,
-    probeDetails: probe.details,
+    probeDetails: failoverTriggered ? failoverReason : activeProbe.details,
   });
 });
 

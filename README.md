@@ -1,0 +1,56 @@
+# VeloxDNS — SlowDNS & DNSTT Tunnel (Android 12+ & Web/PWA)
+
+VeloxDNS adalah aplikasi **SlowDNS & DNSTT Tunnel** ringan dengan antarmuka modern terinspirasi HTTP Custom terbaru, mendukung kustomisasi server DNS (UDP/DoH/DoT + multi-DNS failover otomatis), UDP Forwarder (`BadVPN-udpgw`), Autentikasi Token keamanan, Auto-Reconnect hemat baterai di latar belakang, statistik real-time, log aktivitas lokal, serta ekspor/impor konfigurasi terenkripsi AES-256-GCM.
+
+---
+
+## Persyaratan Build
+
+- **Android Minimum**: Android 12 (`minSdk = 31`, `targetSdk = 35`, `compileSdk = 35`)
+- **Java / JDK**: JDK 17 (diperlukan untuk Android Gradle Plugin `8.7.3`)
+- **Gradle**: Gradle `8.9`
+- **Node.js**: Node.js `22+` (untuk mengompilasi antarmuka Web/React ke `dist/` dan server Express opsional)
+
+---
+
+## Build APK Android Otomatis via GitHub Actions
+
+Repository ini sudah dilengkapi workflow **`.github/workflows/android.yml`**:
+
+1. Push kode ke branch `main` (atau jalankan secara manual lewat tab **Actions -> workflow_dispatch**).
+2. GitHub Actions otomatis:
+   - Menginstal dependensi Node & mengompilasi web (`npm ci && npm run lint && npm run build`).
+   - Menyalin hasil build `dist/*` ke `app/src/main/assets/`.
+   - Menyiapkan JDK 17 & Gradle 8.9 lalu menjalankan `gradle assembleDebug --no-daemon`.
+   - Mengunggah artefak **`VeloxDNS-Android12-debug`** (`app/build/outputs/apk/debug/app-debug.apk`).
+
+---
+
+## Build Manual di Android Studio / Lokal
+
+1. Bangun aset web terlebih dahulu:
+   ```bash
+   npm install
+   npm run build
+   rm -rf app/src/main/assets
+   mkdir -p app/src/main/assets
+   cp -r dist/* app/src/main/assets/
+   rm -rf app/src/main/assets/assets/aistudio
+   ```
+2. Buka folder root proyek di **Android Studio** (gunakan JDK 17 di Gradle Settings), lalu klik **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**.
+   Atau via CLI (jika Gradle terpasang):
+   ```bash
+   ./gradlew assembleDebug
+   ```
+
+---
+
+## Menjalankan Versi Web / Server Node.js
+
+```bash
+npm install
+npm run lint
+npm run build
+npm start
+```
+Server Express akan berjalan pada `http://0.0.0.0:3000` dengan probe DNS nyata (`UDP`, `DoH`, `DoT`) serta dukungan PWA.

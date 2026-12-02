@@ -131,6 +131,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+                Jumlah kanal paralel aktif (6 optimal; nilai besar menambah beban RAM).
+              </p>
             </div>
 
             <div>
@@ -152,6 +155,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+                Ukuran antrean paket sebelum ACK (2048 seimbang; 4096+ untuk jaringan cepat).
+              </p>
             </div>
           </div>
 
@@ -193,6 +199,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <option value="220">220 byte</option>
                 <option value="253">253 byte (Maks)</option>
               </select>
+              <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+                Panjang maksimal subdomain query unggah ke resolver DNS.
+              </p>
             </div>
 
             <div>
@@ -214,6 +223,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <option value="1232">1232 byte (Optimal)</option>
                 <option value="1400">1400 byte</option>
               </select>
+              <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+                Batas ukuran respons UDP DNS dari server (1232 byte aman dari fragmentasi).
+              </p>
             </div>
           </div>
 
@@ -241,6 +253,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </option>
               <option value="TLS 1.3 + ChaCha20">TLS 1.3 + ChaCha20</option>
             </select>
+            <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+              Pilih Noise_IKpsk2 untuk kunci publik + token PSK, atau Noise_NK untuk dnstt standar.
+            </p>
           </div>
         </section>
 

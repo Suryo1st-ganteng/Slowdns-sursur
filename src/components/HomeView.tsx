@@ -1,34 +1,55 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Eye,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Moon,
+  Plus,
   Power,
   RefreshCw,
   Shield,
   Sliders,
   Sun,
+  Trash2,
   Wifi,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
   ConnectionState,
-  SlowDnsType,
   TrafficPoint,
   TunnelMethod,
   TunnelMode,
   TunnelProfile,
   TunnelStats,
 } from '../types/tunnel';
-import { generateHexPublicKey, isValidHexKey } from '../utils/cryptoConfig';
+import {
+  MENU_USAGE_GUIDES,
+  METHOD_DESCRIPTIONS,
+  MODE_DESCRIPTIONS,
+  SLOWDNS_TYPE_OPTIONS,
+} from '../data/presets';
+import {
+  generateAuthToken,
+  generateHexPublicKey,
+  isValidHexKey,
+} from '../utils/cryptoConfig';
 import { formatBytes, formatDuration, formatSpeed } from '../utils/storage';
 
 interface HomeViewProps {
   profile: TunnelProfile;
+  profiles: TunnelProfile[];
+  activeProfileId: string;
   settings: AppSettings;
   connectionState: ConnectionState;
   stats: TunnelStats;
@@ -39,11 +60,20 @@ interface HomeViewProps {
     protocol: string;
     details: string;
   } | null;
+  batchProbeResults: Record<
+    string,
+    { reachable: boolean; latencyMs: number; protocol: string; details: string }
+  >;
   isProbing: boolean;
+  onSelectProfile: (id: string) => void;
+  onAddProfile: (profile: TunnelProfile) => void;
+  onDuplicateProfile: (profile: TunnelProfile) => void;
+  onDeleteProfile: (id: string) => void;
   onUpdateProfile: (patch: Partial<TunnelProfile>) => void;
   onConnect: () => void;
   onDisconnect: () => void;
   onSimulateDrop: () => void;
+  onSimulateDnsFailover: () => void;
   onRunDnsProbe: () => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
@@ -52,37 +82,145 @@ interface HomeViewProps {
 
 const MODES: TunnelMode[] = ['Standard', 'HCR'];
 const METHODS: TunnelMethod[] = ['Payload', 'Enhanced', 'TLS', 'SlowDNS'];
-const SLOWDNS_TYPES: { value: SlowDnsType; label: string }[] = [
-  { value: 'RX', label: 'RX (HTTP Custom Stable)' },
-  { value: 'DNSTT', label: 'DNSTT (Noise + KCP)' },
-  { value: 'DoH', label: 'DoH (DNS over HTTPS)' },
-  { value: 'DoT', label: 'DoT (DNS over TLS)' },
+
+const FALLBACK_PRESETS = [
+  '8.8.8.8',
+  '9.9.9.9',
+  'https://cloudflare-dns.com/dns-query',
+  'https://dns.google/dns-query',
+  'tls://1.1.1.1:853',
 ];
 
 export const HomeView: React.FC<HomeViewProps> = ({
   profile,
+  profiles,
+  activeProfileId,
   settings,
   connectionState,
   stats,
   trafficHistory,
   probeResult,
+  batchProbeResults,
   isProbing,
+  onSelectProfile,
+  onAddProfile,
+  onDuplicateProfile,
+  onDeleteProfile,
   onUpdateProfile,
   onConnect,
   onDisconnect,
   onSimulateDrop,
+  onSimulateDnsFailover,
   onRunDnsProbe,
   onToggleTheme,
   onOpenSettings,
   onOpenLogs,
 }) => {
   const [showPassword, setShowPassword] = useState(false);
+  const [typeMenuOpen, setTypeMenuOpen] = useState(false);
+  const [showAllTypeGuide, setShowAllTypeGuide] = useState(false);
+  const typeMenuRef = useRef<HTMLDivElement>(null);
+
+  // Quick add account inline form state
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [qaName, setQaName] = useState('');
+  const [qaDns, setQaDns] = useState('1.1.1.1');
+  const [qaNs, setQaNs] = useState('');
+  const [qaPubKey, setQaPubKey] = useState('');
+  const [qaSshHost, setQaSshHost] = useState('');
+  const [qaSshUser, setQaSshUser] = useState('');
+  const [qaSshPass, setQaSshPass] = useState('');
+
+  // Fallback DNS add state
+  const [newFallbackDns, setNewFallbackDns] = useState('');
+
+  useEffect(() => {
+    if (!typeMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (typeMenuRef.current && !typeMenuRef.current.contains(e.target as Node)) {
+        setTypeMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTypeMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [typeMenuOpen]);
+
+  const activeTypeInfo =
+    SLOWDNS_TYPE_OPTIONS.find((opt) => opt.value === profile.slowDnsType) ??
+    SLOWDNS_TYPE_OPTIONS[5];
 
   const isConnected = connectionState === 'connected';
   const isConnecting = connectionState === 'connecting' || connectionState === 'calibrating';
   const isReconnecting = connectionState === 'reconnecting';
   const isBusy = isConnected || isConnecting || isReconnecting;
   const keyValid = isValidHexKey(profile.publicKey);
+
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const created: TunnelProfile = {
+      ...profile,
+      id: `prof-${Date.now()}`,
+      name: qaName.trim() || `Akun SlowDNS #${profiles.length + 1}`,
+      dnsServer: qaDns.trim() || profile.dnsServer,
+      nameserver: qaNs.trim() || profile.nameserver,
+      publicKey: qaPubKey.trim() || generateHexPublicKey(),
+      sshHost: qaSshHost.trim() || profile.sshHost,
+      sshUsername: qaSshUser.trim() || profile.sshUsername,
+      sshPassword: qaSshPass.trim() || profile.sshPassword,
+      tokenAuth: {
+        ...profile.tokenAuth,
+        token: generateAuthToken(),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    onAddProfile(created);
+    setQaName('');
+    setQaNs('');
+    setQaPubKey('');
+    setQaSshHost('');
+    setQaSshUser('');
+    setQaSshPass('');
+    setShowQuickAdd(false);
+  };
+
+  const handleAddFallbackDns = (valueToAdd?: string) => {
+    const candidate = (valueToAdd ?? newFallbackDns).trim();
+    if (!candidate) return;
+    if (
+      candidate === profile.dnsServer.trim() ||
+      profile.fallbackDnsServers.includes(candidate)
+    ) {
+      setNewFallbackDns('');
+      return;
+    }
+    onUpdateProfile({
+      fallbackDnsServers: [...profile.fallbackDnsServers, candidate],
+    });
+    if (!valueToAdd) setNewFallbackDns('');
+  };
+
+  const handleRemoveFallbackDns = (target: string) => {
+    onUpdateProfile({
+      fallbackDnsServers: profile.fallbackDnsServers.filter((s) => s !== target),
+    });
+  };
+
+  const handleMoveFallback = (idx: number, dir: -1 | 1) => {
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= profile.fallbackDnsServers.length) return;
+    const copy = [...profile.fallbackDnsServers];
+    const temp = copy[idx];
+    copy[idx] = copy[nextIdx];
+    copy[nextIdx] = temp;
+    onUpdateProfile({ fallbackDnsServers: copy });
+  };
 
   const statusMeta: Record<
     ConnectionState,
@@ -128,7 +266,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const currentStatus = statusMeta[connectionState];
 
-  // Mini SVG sparkline for live throughput
   const maxKbps = Math.max(100, ...trafficHistory.map((p) => p.rxKbps));
   const sparkPoints = trafficHistory
     .map((pt, idx) => {
@@ -138,11 +275,168 @@ export const HomeView: React.FC<HomeViewProps> = ({
     })
     .join(' ');
 
+  const primaryProbe = batchProbeResults[profile.dnsServer.trim()];
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Left Column (5 cols on desktop): Connection Control & Real-Time Telemetry */}
-      <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
-        {/* Main Connection Card */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Column 1 (3 cols on desktop): Quick Multi-Account Switcher & Adder */}
+      <div className="lg:col-span-3 space-y-4 lg:sticky lg:top-24">
+        <section className="rounded-2xl bg-white dark:bg-[#1D171B] border border-[#E6DCE1] dark:border-[#32272E] p-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="font-display text-sm font-bold text-[#1E161A] dark:text-[#F4ECEF] truncate">
+                Akun SlowDNS ({profiles.length})
+              </h2>
+              <p className="text-[11px] text-[#6D5D65] dark:text-[#9F8D96]">
+                Ketuk akun untuk ganti cepat
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowQuickAdd((v) => !v)}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#8E3B5B] hover:bg-[#7A304D] dark:bg-[#E8A0B8] dark:hover:bg-[#DFA0B5] text-white dark:text-[#1E1117] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {showQuickAdd ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{showQuickAdd ? 'Batal' : 'Tambah'}</span>
+            </button>
+          </div>
+
+          {showQuickAdd && (
+            <form
+              onSubmit={handleQuickAddSubmit}
+              className="rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#E6DCE1] dark:border-[#352A31] p-3 space-y-2.5"
+            >
+              <p className="text-xs font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
+                Tambah Akun SlowDNS Baru
+              </p>
+              <input
+                type="text"
+                value={qaName}
+                onChange={(e) => setQaName(e.target.value)}
+                placeholder="Nama akun (mis. 11 des slow)"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
+              />
+              <input
+                type="text"
+                value={qaDns}
+                onChange={(e) => setQaDns(e.target.value)}
+                placeholder="DNS Utama (mis. 1.1.1.1)"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
+              />
+              <input
+                type="text"
+                value={qaNs}
+                onChange={(e) => setQaNs(e.target.value)}
+                placeholder="NS (mis. dns10.domain.id)"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
+              />
+              <input
+                type="text"
+                value={qaPubKey}
+                onChange={(e) => setQaPubKey(e.target.value)}
+                placeholder="Kunci publik (kosong = buat otomatis)"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
+              />
+              <input
+                type="text"
+                value={qaSshHost}
+                onChange={(e) => setQaSshHost(e.target.value)}
+                placeholder="SSH Host:Port (mis. vpn.id:53)"
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={qaSshUser}
+                  onChange={(e) => setQaSshUser(e.target.value)}
+                  placeholder="Username"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
+                />
+                <input
+                  type="password"
+                  value={qaSshPass}
+                  onChange={(e) => setQaSshPass(e.target.value)}
+                  placeholder="Kata sandi"
+                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full min-h-[38px] rounded-lg bg-[#8E3B5B] hover:bg-[#7A304D] dark:bg-[#E8A0B8] dark:hover:bg-[#DFA0B5] text-white dark:text-[#1E1117] text-xs font-semibold cursor-pointer"
+              >
+                Simpan & Gunakan Akun
+              </button>
+            </form>
+          )}
+
+          {/* Account List (HTTP Custom Profil aesthetic) */}
+          <div className="space-y-2 max-h-[360px] lg:max-h-[540px] overflow-y-auto pr-0.5">
+            {profiles.map((item) => {
+              const isSelected = item.id === activeProfileId;
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-2.5 transition-colors flex items-center justify-between gap-2 ${
+                    isSelected
+                      ? 'bg-[#8E3B5B]/12 dark:bg-[#533442]/65 border-[#8E3B5B]/50 dark:border-[#E8A0B8]/40'
+                      : 'bg-[#FBF9FA] dark:bg-[#231B20] border-[#E6DCE1] dark:border-[#32272E] hover:border-[#C9B9C1] dark:hover:border-[#4E3D47]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectProfile(item.id)}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <span
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs font-display font-bold shrink-0 border ${
+                        isSelected
+                          ? 'bg-[#8E3B5B] dark:bg-[#F5DCE4] text-white dark:text-[#2A1720] border-transparent'
+                          : 'bg-transparent border-[#C9B9C1] dark:border-[#5C4B54] text-[#5C4D54] dark:text-[#C9B9C1]'
+                      }`}
+                    >
+                      S
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#1E161A] dark:text-[#F4ECEF] truncate">
+                        {item.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#8E3B5B] dark:text-[#E8A0B8] truncate">
+                        {item.method} · {item.slowDnsType}
+                      </p>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateProfile(item)}
+                      title={`Duplikat ${item.name}`}
+                      aria-label={`Duplikat ${item.name}`}
+                      className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#6D5D65] dark:text-[#B8A8B0] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    {profiles.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteProfile(item.id)}
+                        title={`Hapus ${item.name}`}
+                        aria-label={`Hapus ${item.name}`}
+                        className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Column 2 (4 cols on desktop): Connection Control, Real-Time Telemetry & Menu Guides */}
+      <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
         <section className="rounded-2xl bg-white dark:bg-[#1D171B] border border-[#E6DCE1] dark:border-[#32272E] p-5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -169,8 +463,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          {/* Unboxed metadata strip */}
-          <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#6D5D65] dark:text-[#9F8D96]">
+          <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#6D5D65] dark:text-[#9F8D96]">
             <span className="font-medium text-[#1E161A] dark:text-[#E7DCE1]">{profile.name}</span>
             <span aria-hidden="true">·</span>
             <span>{profile.mode}</span>
@@ -180,7 +473,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span className="font-mono tabular-nums">{stats.ramUsageMb.toFixed(1)} MB RAM</span>
           </div>
 
-          {/* Primary Connect / Disconnect CTA */}
+          {isConnected && (
+            <div className="mt-2 text-xs font-mono text-[#5C4D54] dark:text-[#C9B9C1]">
+              DNS Aktif:{' '}
+              <span className={stats.failoverActive ? 'text-amber-600 dark:text-amber-400 font-semibold' : 'text-emerald-600 dark:text-emerald-400 font-semibold'}>
+                {stats.activeDnsServer}
+              </span>
+              {stats.failoverActive ? ' (Failover)' : ' (Utama)'}
+            </div>
+          )}
+
           <div className="mt-5 flex items-center gap-2.5">
             <button
               type="button"
@@ -213,7 +515,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          {/* Live Speed & Latency Metrics (2x2 clean grid) */}
           <div className="mt-5 pt-4 border-t border-[#E6DCE1] dark:border-[#2E242A] grid grid-cols-2 gap-4">
             <div>
               <p className="text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">Unduh / Unggah</p>
@@ -241,7 +542,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          {/* Mini Real-Time Sparkline */}
           <div className="mt-4 pt-3 border-t border-[#E6DCE1] dark:border-[#2E242A]">
             <div className="flex items-center justify-between text-[11px] text-[#7D6D75] dark:text-[#9F8D96] mb-1.5">
               <span>Grafik Trafik 30 Detik</span>
@@ -266,16 +566,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </svg>
           </div>
 
-          {/* Interactive Auto-Reconnect & Notification Test */}
           {isConnected && (
-            <div className="mt-4 pt-3 border-t border-[#E6DCE1] dark:border-[#2E242A] flex items-center justify-between gap-3">
-              <span className="text-xs text-[#5C4D54] dark:text-[#B8A8B0]">
-                Auto-reconnect: {settings.autoReconnect.enabled ? 'Aktif' : 'Nonaktif'}
-              </span>
+            <div className="mt-4 pt-3 border-t border-[#E6DCE1] dark:border-[#2E242A] flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={onSimulateDnsFailover}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#E6DCE1] dark:border-[#3B2E36] text-[#8E3B5B] dark:text-[#E8A0B8] hover:bg-[#F4EEF1] dark:hover:bg-[#261E23] whitespace-nowrap cursor-pointer"
+              >
+                Uji Failover DNS
+              </button>
               <button
                 type="button"
                 onClick={onSimulateDrop}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 whitespace-nowrap cursor-pointer"
               >
                 Uji Putus & Rekoneksi
               </button>
@@ -306,10 +609,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </span>
           </div>
         </section>
+
+        {/* Keterangan Penggunaan Setiap Menu */}
+        <section className="rounded-2xl bg-white dark:bg-[#1D171B] border border-[#E6DCE1] dark:border-[#32272E] p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <HelpCircle className="w-4 h-4 text-[#8E3B5B] dark:text-[#E8A0B8] shrink-0" />
+            <h2 className="font-display text-sm font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
+              Keterangan Penggunaan Menu
+            </h2>
+          </div>
+          <div className="divide-y divide-[#E6DCE1] dark:divide-[#2E242A]">
+            {MENU_USAGE_GUIDES.map((item) => (
+              <div key={item.menu} className="py-2 first:pt-0 last:pb-0">
+                <p className="text-xs font-semibold text-[#8E3B5B] dark:text-[#E8A0B8]">
+                  {item.menu}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#5C4D54] dark:text-[#B8A8B0]">
+                  {item.usage}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
 
-      {/* Right Column (7 cols on desktop): HTTP Custom-Model Tunnel Configuration */}
-      <div className="lg:col-span-7 space-y-5">
+      {/* Column 3 (5 cols on desktop): SlowDNS Configuration + Multi-DNS Failover + SSH Account */}
+      <div className="lg:col-span-5 space-y-5">
         {/* Mode & Metode Selection */}
         <section className="rounded-2xl bg-white dark:bg-[#1D171B] border border-[#E6DCE1] dark:border-[#32272E] p-5 space-y-5">
           <div>
@@ -335,6 +660,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 );
               })}
             </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#6D5D65] dark:text-[#9F8D96]">
+              <span className="font-semibold text-[#1E161A] dark:text-[#E7DCE1]">{profile.mode}:</span>{' '}
+              {MODE_DESCRIPTIONS[profile.mode]}
+            </p>
           </div>
 
           <div className="pt-4 border-t border-[#E6DCE1] dark:border-[#2E242A]">
@@ -360,10 +689,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 );
               })}
             </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-[#6D5D65] dark:text-[#9F8D96]">
+              <span className="font-semibold text-[#1E161A] dark:text-[#E7DCE1]">{profile.method}:</span>{' '}
+              {METHOD_DESCRIPTIONS[profile.method]}
+            </p>
           </div>
         </section>
 
-        {/* SlowDNS / DNSTT Parameters */}
+        {/* SlowDNS / DNSTT Parameters + Multi-DNS Failover */}
         <section className="rounded-2xl bg-white dark:bg-[#1D171B] border border-[#E6DCE1] dark:border-[#32272E] p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-base font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
@@ -380,7 +713,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ) : (
                 <Wifi className="w-3.5 h-3.5" />
               )}
-              <span>{isProbing ? 'Menguji...' : 'Uji DNS'}</span>
+              <span>{isProbing ? 'Menguji DNS...' : 'Uji Semua DNS'}</span>
             </button>
           </div>
 
@@ -397,36 +730,144 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           )}
 
-          {/* Type */}
-          <div>
-            <label
-              htmlFor="slowdns-type"
-              className="block text-xs font-medium text-[#6D5D65] dark:text-[#B8A8B0] mb-1.5"
+          {/* Type DNS Menu */}
+          <div ref={typeMenuRef} className="relative">
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="slowdns-type-btn"
+                className="text-xs font-medium text-[#6D5D65] dark:text-[#B8A8B0]"
+              >
+                Type
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAllTypeGuide((v) => !v)}
+                className="text-[11px] font-medium text-[#8E3B5B] dark:text-[#E8A0B8] hover:underline cursor-pointer"
+              >
+                {showAllTypeGuide ? 'Tutup Panduan Tipe' : 'Lihat Semua Keterangan Tipe'}
+              </button>
+            </div>
+
+            <button
+              id="slowdns-type-btn"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={typeMenuOpen}
+              onClick={() => setTypeMenuOpen((o) => !o)}
+              className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                typeMenuOpen
+                  ? 'border-[#8E3B5B] dark:border-[#E8A0B8]'
+                  : 'border-[#DFD2D8] dark:border-[#41333B]'
+              }`}
             >
-              Type
-            </label>
-            <select
-              id="slowdns-type"
-              value={profile.slowDnsType}
-              onChange={(e) => onUpdateProfile({ slowDnsType: e.target.value as SlowDnsType })}
-              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
-            >
-              {SLOWDNS_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+              <div className="min-w-0 flex items-center gap-2.5">
+                <span className="text-sm font-semibold text-[#1E161A] dark:text-[#F4ECEF] shrink-0">
+                  {activeTypeInfo.label}
+                </span>
+                <span className="text-xs text-[#6D5D65] dark:text-[#9F8D96] truncate">
+                  — {activeTypeInfo.tagline}
+                </span>
+              </div>
+              {typeMenuOpen ? (
+                <ChevronUp className="w-4 h-4 text-[#8E3B5B] dark:text-[#E8A0B8] shrink-0" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-[#7D6D75] dark:text-[#9F8D96] shrink-0" />
+              )}
+            </button>
+
+            {typeMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Pilih Tipe Query DNS"
+                className="mt-1.5 rounded-2xl bg-white dark:bg-[#231B20] border border-[#E6DCE1] dark:border-[#3D2F37] shadow-xl overflow-hidden divide-y divide-[#EFE6EA] dark:divide-[#2F242B] max-h-80 overflow-y-auto"
+              >
+                {SLOWDNS_TYPE_OPTIONS.map((opt) => {
+                  const selected = profile.slowDnsType === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        onUpdateProfile({ slowDnsType: opt.value });
+                        setTypeMenuOpen(false);
+                      }}
+                      className={`w-full px-4 py-3 text-left flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#8E3B5B]/10 dark:bg-[#603846]/55'
+                          : 'hover:bg-[#F4EEF1] dark:hover:bg-[#2C2228]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
+                            {opt.label}
+                          </span>
+                          <span className="text-[11px] text-[#6D5D65] dark:text-[#B8A8B0]">
+                            · {opt.tagline}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-[#5C4D54] dark:text-[#A998A0]">
+                          {opt.usage}
+                        </p>
+                      </div>
+                      {selected && (
+                        <Check className="w-4 h-4 text-[#8E3B5B] dark:text-[#E8A0B8] shrink-0 mt-0.5" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#6D5D65] dark:text-[#9F8D96]">
+              <span className="font-semibold text-[#1E161A] dark:text-[#E7DCE1]">
+                Kegunaan {activeTypeInfo.label}:
+              </span>{' '}
+              {activeTypeInfo.usage}
+            </p>
+
+            {showAllTypeGuide && (
+              <div className="mt-2.5 rounded-xl bg-[#F4EEF1] dark:bg-[#141013] border border-[#E6DCE1] dark:border-[#2E242A] p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
+                  Panduan Penggunaan Semua Tipe DNS
+                </p>
+                <div className="divide-y divide-[#E6DCE1] dark:divide-[#2A2026]">
+                  {SLOWDNS_TYPE_OPTIONS.map((opt) => (
+                    <div key={opt.value} className="py-2 first:pt-0 last:pb-0 text-[11px]">
+                      <span className="font-mono font-semibold text-[#8E3B5B] dark:text-[#E8A0B8]">
+                        {opt.label}
+                      </span>{' '}
+                      <span className="text-[#5C4D54] dark:text-[#B8A8B0]">— {opt.usage}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* DNS Server */}
+          {/* DNS Utama */}
           <div>
-            <label
-              htmlFor="dns-server"
-              className="block text-xs font-medium text-[#6D5D65] dark:text-[#B8A8B0] mb-1.5"
-            >
-              DNS (Domain Name System)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="dns-server"
+                className="text-xs font-medium text-[#6D5D65] dark:text-[#B8A8B0]"
+              >
+                DNS Utama (Domain Name System)
+              </label>
+              {primaryProbe && (
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    primaryProbe.reachable
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {primaryProbe.reachable ? `Aktif · ${primaryProbe.latencyMs} ms` : 'Sibuk / Down'}
+                </span>
+              )}
+            </div>
             <input
               id="dns-server"
               type="text"
@@ -439,10 +880,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               Alamat polos atau <span className="font-mono">udp://</span> untuk DNS biasa,{' '}
               <span className="font-mono">https://</span> untuk DoH,{' '}
               <span className="font-mono">tls://</span> atau{' '}
-              <span className="font-mono">dot://</span> untuk DoT. Contoh: 8.8.8.8,
-              https://dns.google/dns-query, atau tls://1.1.1.1
+              <span className="font-mono">dot://</span> untuk DoT.
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap gap-1.5">
               {['1.1.1.1', '8.8.8.8', 'https://cloudflare-dns.com/dns-query', 'tls://9.9.9.9:853'].map(
                 (preset) => (
                   <button
@@ -458,8 +898,161 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
+          {/* DNS Alternatif / Cadangan (Failover Otomatis) */}
+          <div className="pt-3 border-t border-[#E6DCE1] dark:border-[#2E242A] space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[#1E161A] dark:text-[#F4ECEF]">
+                  DNS Alternatif (Failover Otomatis)
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#6D5D65] dark:text-[#9F8D96]">
+                  Otomatis beralih ke DNS cadangan secara berurutan bila DNS utama sibuk, timeout, atau down.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={profile.dnsFailoverEnabled}
+                aria-label="Aktifkan Failover DNS Otomatis"
+                onClick={() =>
+                  onUpdateProfile({ dnsFailoverEnabled: !profile.dnsFailoverEnabled })
+                }
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 transition-colors ${
+                  profile.dnsFailoverEnabled
+                    ? 'bg-[#8E3B5B] dark:bg-[#E8A0B8] border-[#8E3B5B] dark:border-[#E8A0B8]'
+                    : 'bg-[#DFD2D8] dark:bg-[#3A2E35] border-[#C9B9C1] dark:border-[#5C4B54]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full shadow-sm transition-transform mt-0.5 ${
+                    profile.dnsFailoverEnabled
+                      ? 'translate-x-5 bg-white dark:bg-[#3A1927]'
+                      : 'translate-x-0.5 bg-white dark:bg-[#9F8D96]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Daftar DNS Alternatif */}
+            {profile.fallbackDnsServers.length > 0 ? (
+              <div className="divide-y divide-[#E6DCE1] dark:divide-[#2E242A] rounded-xl border border-[#E6DCE1] dark:border-[#32272E] bg-[#FBF9FA] dark:bg-[#141013]">
+                {profile.fallbackDnsServers.map((srv, idx) => {
+                  const probeInfo = batchProbeResults[srv];
+                  const isCurrentlyUsed = isConnected && stats.activeDnsServer === srv;
+                  return (
+                    <div
+                      key={`${srv}-${idx}`}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] text-[#7D6D75] dark:text-[#8E7C86]">
+                            #{idx + 1}
+                          </span>
+                          <span className="font-mono text-[#1E161A] dark:text-[#F4ECEF] truncate">
+                            {srv}
+                          </span>
+                          {isCurrentlyUsed && (
+                            <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                              · Sedang Dipakai
+                            </span>
+                          )}
+                        </div>
+                        {probeInfo && (
+                          <p
+                            className={`mt-0.5 text-[10px] font-mono tabular-nums ${
+                              probeInfo.reachable
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {probeInfo.reachable
+                              ? `Siap · ${probeInfo.latencyMs} ms (${probeInfo.protocol})`
+                              : 'Tidak merespons'}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveFallback(idx, -1)}
+                          disabled={idx === 0}
+                          aria-label="Naikkan prioritas"
+                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-[#6D5D65] dark:text-[#B8A8B0] hover:bg-[#EFE6EA] dark:hover:bg-[#261E23] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveFallback(idx, 1)}
+                          disabled={idx === profile.fallbackDnsServers.length - 1}
+                          aria-label="Turunkan prioritas"
+                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-[#6D5D65] dark:text-[#B8A8B0] hover:bg-[#EFE6EA] dark:hover:bg-[#261E23] disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFallbackDns(srv)}
+                          aria-label={`Hapus DNS alternatif ${srv}`}
+                          className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
+                Belum ada DNS alternatif. Tambahkan di bawah agar failover otomatis aktif.
+              </p>
+            )}
+
+            {/* Input tambah DNS alternatif */}
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newFallbackDns}
+                onChange={(e) => setNewFallbackDns(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddFallbackDns();
+                  }
+                }}
+                placeholder="Tambah DNS alternatif (8.8.8.8 / https://...)"
+                className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddFallbackDns()}
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-[#E6DCE1] dark:border-[#3B2E36] text-xs font-medium text-[#8E3B5B] dark:text-[#E8A0B8] hover:bg-[#F4EEF1] dark:hover:bg-[#261E23] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                + Tambah
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {FALLBACK_PRESETS.filter(
+                (p) => p !== profile.dnsServer && !profile.fallbackDnsServers.includes(p)
+              ).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => handleAddFallbackDns(preset)}
+                  className="px-2 py-1 rounded-lg text-[11px] font-mono bg-[#F4EEF1] dark:bg-[#261E23] text-[#5C4D54] dark:text-[#C9B9C1] hover:text-[#8E3B5B] dark:hover:text-[#E8A0B8] cursor-pointer"
+                >
+                  + {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Nameserver (NS) */}
-          <div>
+          <div className="pt-2">
             <label
               htmlFor="ns-domain"
               className="block text-xs font-medium text-[#6D5D65] dark:text-[#B8A8B0] mb-1.5"

@@ -1,4 +1,126 @@
-import type { AppSettings, TunnelProfile } from '../types/tunnel';
+import type {
+  AppSettings,
+  SlowDnsType,
+  TunnelMethod,
+  TunnelMode,
+  TunnelProfile,
+} from '../types/tunnel';
+
+export interface SlowDnsTypeOption {
+  value: SlowDnsType;
+  label: string;
+  tagline: string;
+  usage: string;
+}
+
+export const SLOWDNS_TYPE_OPTIONS: SlowDnsTypeOption[] = [
+  {
+    value: 'Otomatis',
+    label: 'Otomatis',
+    tagline: 'Deteksi tipe record tercepat secara otomatis',
+    usage:
+      'Memilih tipe query DNS terbaik (TXT/NULL/Record) sesuai respons resolver ISP saat kalibrasi awal. Cocok untuk pemula atau saat berpindah-pindah kartu/jaringan.',
+  },
+  {
+    value: 'TXT',
+    label: 'TXT',
+    tagline: 'Enkapsulasi DNS TXT record standar',
+    usage:
+      'Mengirim data melalui record TXT yang didukung hampir semua ISP dan DNS resolver. Gunakan jika tipe lain gagal terhubung atau diblokir firewall.',
+  },
+  {
+    value: 'NULL',
+    label: 'NULL',
+    tagline: 'Muatan biner mentah tanpa overhead teks',
+    usage:
+      'Memakai record biner RFC 1035 untuk kapasitas paket lebih besar dan efisien. Efektif bila resolver mengizinkan query NULL.',
+  },
+  {
+    value: 'ST',
+    label: 'ST',
+    tagline: 'Standard Tunnel (stabil & latensi rendah)',
+    usage:
+      'Varian tunnel standar dengan ukuran query konservatif dan konsumsi memori minimal. Ideal untuk jaringan dengan batas QNAME ketat atau sinyal lemah.',
+  },
+  {
+    value: 'FT',
+    label: 'FT',
+    tagline: 'Fast Tunnel (pipeline paralel cepat)',
+    usage:
+      'Mengirim beberapa permintaan DNS secara paralel guna memaksimalkan kecepatan unduh. Cocok pada resolver publik cepat seperti 1.1.1.1 atau DoH.',
+  },
+  {
+    value: 'RX',
+    label: 'RX',
+    tagline: 'Reliable Extended (model HTTP Custom stabil)',
+    usage:
+      'Menyeimbangkan koreksi paket KCP, kestabilan koneksi, dan kecepatan tinggi. Direkomendasikan sebagai pilihan utama untuk mayoritas server SlowDNS.',
+  },
+  {
+    value: 'VX',
+    label: 'VX',
+    tagline: 'Vector Extended (kapasitas EDNS0 besar)',
+    usage:
+      'Mengoptimalkan fragmen payload berukuran besar dan kompresi header EDNS0. Cocok untuk streaming atau trafik padat pada jaringan seluler 4G/5G.',
+  },
+  {
+    value: 'DNSTT',
+    label: 'DNSTT',
+    tagline: 'Noise + KCP kompatibel dnstt-server klasik',
+    usage:
+      'Protokol asli dnstt dengan enkripsi Noise_NK dan multiplexing KCP. Gunakan jika server tujuan memakai binary dnstt-server standar.',
+  },
+  {
+    value: 'DoH',
+    label: 'DoH',
+    tagline: 'DNS over HTTPS (port 443 terenkripsi)',
+    usage:
+      'Membungkus query tunnel lewat HTTPS untuk melewati pembatasan UDP port 53. Gunakan dengan URL https:// seperti Cloudflare atau Google DoH.',
+  },
+  {
+    value: 'DoT',
+    label: 'DoT',
+    tagline: 'DNS over TLS (port 853 terenkripsi)',
+    usage:
+      'Mengirim query DNS di atas koneksi TLS langsung agar tidak mudah diinspeksi. Gunakan dengan alamat tls:// atau dot:// pada port 853.',
+  },
+];
+
+export const MODE_DESCRIPTIONS: Record<TunnelMode, string> = {
+  Standard:
+    'Mode standar ringan dengan alokasi socket langsung. Paling hemat RAM dan baterai untuk pemakaian harian.',
+  HCR: 'HTTP Custom Request mode dengan header & manajemen sesi lanjutan untuk jalur DNS/SSH yang lebih ketat.',
+};
+
+export const METHOD_DESCRIPTIONS: Record<TunnelMethod, string> = {
+  Payload: 'Menyisipkan HTTP custom payload sebelum handshake SSH untuk melewati filter host.',
+  Enhanced: 'Kombinasi injeksi header dinamis dan optimasi keep-alive otomatis.',
+  TLS: 'Membungkus koneksi tunnel menggunakan SNI/TLS 1.3 tanpa SlowDNS.',
+  SlowDNS: 'Mengalirkan trafik terenkripsi melalui query DNS (UDP 53 / DoH / DoT) saat port langsung dibatasi.',
+};
+
+export const MENU_USAGE_GUIDES: { menu: string; usage: string }[] = [
+  {
+    menu: 'Beranda',
+    usage:
+      'Mengatur Mode, Metode, tipe DNS SlowDNS, server NS, kunci publik, akun SSH, serta tombol Hubungkan & uji DNS langsung.',
+  },
+  {
+    menu: 'Profil',
+    usage:
+      'Menyimpan banyak konfigurasi server sekaligus, mengganti profil aktif, serta mengimpor atau mengekspor file .dnstt / URI terenkripsi AES-256-GCM.',
+  },
+  {
+    menu: 'Pengaturan',
+    usage:
+      'Mengatur Multi login, Session, KCP Window, Kalibrasi QNAME/EDNS0, UDP Forwarder, Autentikasi Token, Auto-Reconnect, Notifikasi, dan Dark Mode.',
+  },
+  {
+    menu: 'Statistik & Log',
+    usage:
+      'Memantau grafik kecepatan RX/TX real-time, penggunaan RAM ringan, histori log aktivitas lokal, dan mengunduh proyek Android Kotlin.',
+  },
+];
 
 export const DEFAULT_PROFILES: TunnelProfile[] = [
   {
@@ -8,6 +130,8 @@ export const DEFAULT_PROFILES: TunnelProfile[] = [
     method: 'SlowDNS',
     slowDnsType: 'RX',
     dnsServer: '1.1.1.1',
+    fallbackDnsServers: ['8.8.8.8', 'https://cloudflare-dns.com/dns-query', 'tls://9.9.9.9:853'],
+    dnsFailoverEnabled: true,
     nameserver: 'dns10.nadiastore.web.id',
     publicKey: '5249f47e639a404f43c8d5c263b0a94d8f2c117e49e0138a7c4d2e9b105f8a3c',
     sshHost: 'vpn10.nadiastore.web.id:53',
@@ -42,6 +166,8 @@ export const DEFAULT_PROFILES: TunnelProfile[] = [
     method: 'SlowDNS',
     slowDnsType: 'DoH',
     dnsServer: 'https://cloudflare-dns.com/dns-query',
+    fallbackDnsServers: ['https://dns.google/dns-query', '1.1.1.1'],
+    dnsFailoverEnabled: true,
     nameserver: 't1.dnstt-edge.net',
     publicKey: '8a11f90c2b3d4e5a6f7c8d9e0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8091',
     sshHost: 'sg1.dnstt-edge.net:443',
@@ -76,6 +202,8 @@ export const DEFAULT_PROFILES: TunnelProfile[] = [
     method: 'SlowDNS',
     slowDnsType: 'DoT',
     dnsServer: 'tls://9.9.9.9:853',
+    fallbackDnsServers: ['tls://1.1.1.1:853', '9.9.9.9'],
+    dnsFailoverEnabled: true,
     nameserver: 'dns-tunnel.quad9-route.id',
     publicKey: 'c4f92018a7b6e5d4c3b2a109f8e7d6c5b4a39281706f5e4d3c2b1a0987654321',
     sshHost: 'id-jkt.quad9-route.id:22',
@@ -139,7 +267,7 @@ export const ANDROID_KOTLIN_BUNDLE: AndroidSourceFile[] = [
   {
     filename: 'build.gradle.kts',
     path: 'app/build.gradle.kts',
-    description: 'Konfigurasi R8 shrinking & memory optimization agar ukuran APK < 4 MB dan RAM < 18 MB.',
+    description: 'Konfigurasi Android 12+ (minSdk 31), R8 shrinking & memory optimization agar APK ringan.',
     code: `plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -151,10 +279,10 @@ android {
 
     defaultConfig {
         applicationId = "id.veloxdns.tunnel"
-        minSdk = 26
+        minSdk = 31
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0.0-lite"
+        versionName = "1.0.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -165,10 +293,21 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }`,
@@ -176,7 +315,7 @@ dependencies {
   {
     filename: 'AndroidManifest.xml',
     path: 'app/src/main/AndroidManifest.xml',
-    description: 'Izin VpnService, ForegroundService dataSync, WakeLock ringan, dan Notifikasi Android 13+.',
+    description: 'Izin VpnService, ForegroundService specialUse (Android 12–15), dan POST_NOTIFICATIONS.',
     code: `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -186,8 +325,8 @@ dependencies {
 
     <application
         android:allowBackup="false"
-        android:label="VeloxDNS Lite"
-        android:theme="@style/Theme.Material3.Dark.NoActionBar">
+        android:label="@string/app_name"
+        android:theme="@style/Theme.VeloxDNS">
         <service
             android:name=".service.SlowDnsVpnService"
             android:permission="android.permission.BIND_VPN_SERVICE"
@@ -196,6 +335,9 @@ dependencies {
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="SlowDNS and DNSTT Encrypted VPN Tunnel" />
         </service>
     </application>
 </manifest>`,
@@ -203,7 +345,7 @@ dependencies {
   {
     filename: 'SlowDnsVpnService.kt',
     path: 'app/src/main/java/id/veloxdns/tunnel/service/SlowDnsVpnService.kt',
-    description: 'Foreground VpnService hemat memori dengan ConnectivityManager callback, auto-reconnect backoff, & notifikasi instan.',
+    description: 'Foreground VpnService Android 12+ dengan failover DNS, PendingIntent FLAG_IMMUTABLE, & auto-reconnect.',
     code: `package id.veloxdns.tunnel.service
 
 import android.app.*
@@ -211,6 +353,7 @@ import android.content.Intent
 import android.net.*
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import id.veloxdns.tunnel.MainActivity
 import kotlinx.coroutines.*
 import kotlin.math.min
 
@@ -248,9 +391,6 @@ class SlowDnsVpnService : VpnService() {
     private fun startTunnelSession() {
         scope.launch {
             try {
-                // 1. Kalibrasi QNAME & EDNS0 + Autentikasi Token HMAC
-                // 2. Jalankan DNSTT Noise_IKpsk2 + KCP Window (2048)
-                // 3. Jalankan UDP Forwarder (127.0.0.1:7300) dengan buffer pooled 8KB
                 val builder = Builder()
                     .setSession("VeloxDNS")
                     .setMtu(1232)
@@ -271,20 +411,19 @@ class SlowDnsVpnService : VpnService() {
         if (userStopped || reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
             retryAttempt++
-            val delayMs = min(15_000L, 1_500L shl min(retryAttempt, 4))
+            val delayMs = min(15_000L, 1_500L shl min(retryAttempt - 1, 4))
             delay(delayMs)
-            startTunnelSession()
+            if (!userStopped) startTunnelSession()
         }
     }
 
     private fun registerNetworkWatcher() {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        cm.registerDefaultNetworkCallback(networkCallback)
+        getSystemService(ConnectivityManager::class.java)
+            .registerDefaultNetworkCallback(networkCallback)
     }
 
     private fun notifyState(title: String, body: String) {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(101, buildNotification(title, body))
+        getSystemService(NotificationManager::class.java).notify(101, buildNotification(title, body))
     }
 
     private fun createNotificationChannel() {
@@ -292,13 +431,19 @@ class SlowDnsVpnService : VpnService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
     }
 
-    private fun buildNotification(title: String, text: String): Notification =
-        NotificationCompat.Builder(this, "velox_status")
+    private fun buildNotification(title: String, text: String): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, "velox_status")
             .setContentTitle(title)
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setOnlyAlertOnce(false)
+            .setContentIntent(pi)
+            .setOngoing(true)
             .build()
+    }
 
     override fun onDestroy() {
         userStopped = true

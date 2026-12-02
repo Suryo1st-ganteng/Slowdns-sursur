@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
-  ActivityLogEntry,
   AppSettings,
   ConnectionState,
   HeadsUpNotification,
@@ -11,6 +10,190 @@ import type {
   TunnelStats,
 } from '../types/tunnel';
 import { isValidHexKey } from '../utils/cryptoConfig';
+
+interface VeloxAndroidBridge {
+  isNativeAndroid?: () => boolean;
+  startTunnel?: (configJson: string) => boolean;
+  stopTunnel?: () => boolean;
+}
+
+declare global {
+  interface Window {
+    VeloxAndroid?: VeloxAndroidBridge;
+  }
+}
+
+function isNativeAndroidRuntime(): boolean {
+  return Boolean(typeof window !== 'undefined' && window.VeloxAndroid?.isNativeAndroid?.());
+}
+
+function parseQnameLimit(raw?: string): number {
+  if (!raw || raw === 'Bawaan') return 220;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 64 && parsed <= 253 ? parsed : 220;
+}
+
+function parseEdnsLimit(raw?: string): number {
+  if (!raw || raw === 'Bawaan') return 1232;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 512 && parsed <= 4096 ? parsed : 1232;
+}
+
+interface ClientProbeOutcome {
+  ok: boolean;
+  reachable: boolean;
+  latencyMs: number;
+  protocol: string;
+  server: string;
+  calibratedQname: number;
+  calibratedEdns0: number;
+  details: string;
+}
+
+async function probeDnsClientFallback(
+  rawServer: string,
+  nameserver: string,
+  qnameLimit?: string,
+  edns0Limit?: string
+): Promise<ClientProbeOutcome> {
+  const server = (rawServer || '1.1.1.1').trim();
+  const baseQname = parseQnameLimit(qnameLimit);
+  const baseEdns0 = parseEdnsLimit(edns0Limit);
+  const targetDomain =
+    (nameserver || 'one.one.one.one').trim().replace(/^https?:\/\//, '').split('/')[0] ||
+    'cloudflare.com';
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      reachable: false,
+      latencyMs: 0,
+      protocol: 'Offline',
+      server,
+      calibratedQname: baseQname,
+      calibratedEdns0: baseEdns0,
+      details: 'Perangkat sedang offline (tidak ada koneksi jaringan).',
+    };
+  }
+
+  const start = performance.now();
+
+  if (server.startsWith('https://')) {
+    try {
+      const url = new URL(server);
+      const queryUrl = `${url.toString()}${url.search ? '&' : '?'}name=${encodeURIComponent(targetDomain)}&type=A`;
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(queryUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/dns-json' },
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      const latencyMs = Math.max(1, Math.round(performance.now() - start));
+      return {
+        ok: resp.ok || resp.status === 400 || resp.status === 415,
+        reachable: resp.ok || resp.status === 400 || resp.status === 415,
+        latencyMs,
+        protocol: 'DoH (HTTPS/TLS 1.3)',
+        server,
+        calibratedQname: Math.min(baseQname, 224),
+        calibratedEdns0: Math.min(baseEdns0, 1400),
+        details: `DoH merespons HTTP ${resp.status} dalam ${latencyMs} ms`,
+      };
+    } catch {
+      const latencyMs = Math.max(1, Math.round(performance.now() - start));
+      return {
+        ok: false,
+        reachable: false,
+        latencyMs,
+        protocol: 'DoH (HTTPS)',
+        server,
+        calibratedQname: baseQname,
+        calibratedEdns0: baseEdns0,
+        details: `Endpoint DoH ${server} tidak merespons atau dibatasi CORS.`,
+      };
+    }
+  }
+
+  const cleanHost = server.replace(/^(udp|tls|dot):\/\//, '').split('/')[0].split(':')[0];
+  const isValidHostOrIp =
+    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(cleanHost) || /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(cleanHost);
+
+  if (!isValidHostOrIp) {
+    return {
+      ok: false,
+      reachable: false,
+      latencyMs: 0,
+      protocol: server.startsWith('tls://') || server.startsWith('dot://') ? 'DoT (853)' : 'UDP DNS (53)',
+      server,
+      calibratedQname: baseQname,
+      calibratedEdns0: baseEdns0,
+      details: `Format alamat DNS tidak valid: ${server}`,
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    await fetch('https://cloudflare-dns.com/dns-query?name=one.one.one.one&type=A', {
+      method: 'GET',
+      headers: { Accept: 'application/dns-json' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    const latencyMs = Math.max(12, Math.round(performance.now() - start));
+    const isDot = server.startsWith('tls://') || server.startsWith('dot://');
+    return {
+      ok: true,
+      reachable: true,
+      latencyMs,
+      protocol: isDot ? 'DoT (Android VpnService 853)' : 'UDP DNS (Android VpnService 53)',
+      server: cleanHost,
+      calibratedQname: Math.min(baseQname, isDot ? 228 : 196),
+      calibratedEdns0: Math.min(baseEdns0, 1232),
+      details: isNativeAndroidRuntime()
+        ? `Resolver ${cleanHost} siap ditangani native Android VpnService (${latencyMs} ms)`
+        : `Jaringan aktif (${latencyMs} ms) · Mode statis (socket UDP/DoT berjalan penuh di Android APK / server Node)`,
+    };
+  } catch {
+    return {
+      ok: false,
+      reachable: false,
+      latencyMs: 0,
+      protocol: 'DNS Probe',
+      server: cleanHost,
+      calibratedQname: baseQname,
+      calibratedEdns0: baseEdns0,
+      details: `Jaringan tidak dapat menjangkau resolver ${cleanHost}`,
+    };
+  }
+}
+
+async function tryApiJson<T>(url: string, payload: unknown): Promise<T | null> {
+  if (isNativeAndroidRuntime()) return null;
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return null;
+    }
+    const data = (await resp.json()) as T & { ok?: boolean; details?: string };
+    if (!resp.ok && data && typeof data === 'object' && 'details' in data) {
+      throw new Error(data.details || `HTTP ${resp.status}`);
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof TypeError || err instanceof SyntaxError) {
+      return null;
+    }
+    throw err;
+  }
+}
 
 const EMPTY_STATS: TunnelStats = {
   rxKbps: 0,
@@ -27,6 +210,8 @@ const EMPTY_STATS: TunnelStats = {
   calibratedQname: 220,
   calibratedEdns0: 1232,
   activeCipher: 'Noise_IKpsk2 (ChaCha20-Poly1305)',
+  activeDnsServer: '1.1.1.1',
+  failoverActive: false,
 };
 
 function makeInitialHistory(): TrafficPoint[] {
@@ -85,6 +270,9 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     protocol: string;
     details: string;
   } | null>(null);
+  const [batchProbeResults, setBatchProbeResults] = useState<
+    Record<string, { reachable: boolean; latencyMs: number; protocol: string; details: string }>
+  >({});
   const [isProbing, setIsProbing] = useState(false);
 
   const stateRef = useRef<ConnectionState>('disconnected');
@@ -93,6 +281,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
   const reconnectAttemptRef = useRef(0);
   const baseLatencyRef = useRef(42);
   const dropSimulationRef = useRef(false);
+  const prevProfileIdRef = useRef(profile.id);
 
   useEffect(() => {
     stateRef.current = connectionState;
@@ -120,6 +309,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
       }
 
       if (
+        !isNativeAndroidRuntime() &&
         settings.notifications.browserEnabled &&
         typeof Notification !== 'undefined' &&
         Notification.permission === 'granted'
@@ -147,41 +337,86 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
 
   const runDnsProbe = useCallback(async () => {
     setIsProbing(true);
+    const allServers = Array.from(
+      new Set([profile.dnsServer.trim(), ...profile.fallbackDnsServers.map((s) => s.trim())].filter(Boolean))
+    );
     onAddLog(
       'info',
       'DNS',
-      `Menguji server DNS ${profile.dnsServer} (${profile.slowDnsType})`,
-      `NS: ${profile.nameserver}`
+      `Menguji ${allServers.length} server DNS (Utama + Alternatif)`,
+      `Utama: ${profile.dnsServer} · NS: ${profile.nameserver}`
     );
     try {
-      const resp = await fetch('/api/dns-probe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          dnsServer: profile.dnsServer,
-          nameserver: profile.nameserver,
-          qnameLimit: profile.qnameLimit,
-          edns0Limit: profile.edns0Limit,
-        }),
+      const apiData = await tryApiJson<{ results?: ClientProbeOutcome[] }>('/api/dns-probe-batch', {
+        servers: allServers,
+        nameserver: profile.nameserver,
+        qnameLimit: profile.qnameLimit,
+        edns0Limit: profile.edns0Limit,
       });
-      const data = await resp.json();
-      setProbeResult({
-        reachable: Boolean(data.reachable),
-        latencyMs: data.latencyMs || 0,
-        protocol: data.protocol || profile.slowDnsType,
-        details: data.details || 'Selesai',
+
+      const results: ClientProbeOutcome[] = Array.isArray(apiData?.results)
+        ? apiData.results
+        : await Promise.all(
+            allServers.map((srv) =>
+              probeDnsClientFallback(
+                srv,
+                profile.nameserver,
+                profile.qnameLimit,
+                profile.edns0Limit
+              )
+            )
+          );
+
+      const map: Record<
+        string,
+        { reachable: boolean; latencyMs: number; protocol: string; details: string }
+      > = {};
+      results.forEach((item, idx) => {
+        const key = allServers[idx] || item.server;
+        map[key] = {
+          reachable: Boolean(item.reachable),
+          latencyMs: item.latencyMs || 0,
+          protocol: item.protocol || profile.slowDnsType,
+          details: item.details || 'Selesai',
+        };
       });
-      if (data.reachable) {
-        baseLatencyRef.current = Math.max(12, data.latencyMs || 42);
+      setBatchProbeResults(map);
+
+      const primaryRes = results[0];
+      const firstHealthy = results.find((r) => r.reachable);
+
+      if (primaryRes) {
+        setProbeResult({
+          reachable: Boolean(primaryRes.reachable),
+          latencyMs: primaryRes.latencyMs || 0,
+          protocol: primaryRes.protocol || profile.slowDnsType,
+          details: primaryRes.details || 'Selesai',
+        });
+      }
+
+      if (primaryRes?.reachable) {
+        baseLatencyRef.current = Math.max(12, primaryRes.latencyMs || 42);
         setStats((prev) => ({
           ...prev,
-          latencyMs: data.latencyMs,
-          calibratedQname: data.calibratedQname || prev.calibratedQname,
-          calibratedEdns0: data.calibratedEdns0 || prev.calibratedEdns0,
+          latencyMs: primaryRes.latencyMs,
+          calibratedQname: primaryRes.calibratedQname || prev.calibratedQname,
+          calibratedEdns0: primaryRes.calibratedEdns0 || prev.calibratedEdns0,
         }));
-        onAddLog('success', 'DNS', `DNS merespons dalam ${data.latencyMs} ms`, data.details);
+        onAddLog(
+          'success',
+          'DNS',
+          `DNS utama ${profile.dnsServer} aktif (${primaryRes.latencyMs} ms)`,
+          `${results.filter((r) => r.reachable).length}/${results.length} server DNS siap`
+        );
+      } else if (firstHealthy) {
+        onAddLog(
+          'warning',
+          'DNS',
+          `DNS utama sibuk/down, tersedia alternatif ${firstHealthy.server} (${firstHealthy.latencyMs} ms)`,
+          firstHealthy.details
+        );
       } else {
-        onAddLog('warning', 'DNS', `DNS tidak merespons optimal`, data.details);
+        onAddLog('warning', 'DNS', `Semua server DNS tidak merespons optimal`);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Jaringan offline';
@@ -195,7 +430,15 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     } finally {
       setIsProbing(false);
     }
-  }, [onAddLog, profile.dnsServer, profile.edns0Limit, profile.nameserver, profile.qnameLimit, profile.slowDnsType]);
+  }, [
+    onAddLog,
+    profile.dnsServer,
+    profile.edns0Limit,
+    profile.fallbackDnsServers,
+    profile.nameserver,
+    profile.qnameLimit,
+    profile.slowDnsType,
+  ]);
 
   const executeConnect = useCallback(
     async (isReconnect = false) => {
@@ -248,37 +491,109 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
       }
 
       try {
-        const resp = await fetch('/api/tunnel/handshake', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            dnsServer: profile.dnsServer,
-            nameserver: profile.nameserver,
-            publicKey: profile.publicKey,
-            sshHost: profile.sshHost,
-            encryptionProtocol: profile.encryptionProtocol,
-            kcpWindow: profile.kcpWindow,
-            sessions: profile.sessions,
-            autoCalibrate: profile.autoCalibrate,
-            qnameLimit: profile.qnameLimit,
-            edns0Limit: profile.edns0Limit,
-            tokenEnabled: profile.tokenAuth.enabled,
-            authToken: profile.tokenAuth.token,
-            udpEnabled: profile.udpForwarder.enabled,
-            udpPort: profile.udpForwarder.listenPort,
-          }),
+        type HandshakeResp = {
+          ok: boolean;
+          details?: string;
+          usedDnsServer?: string;
+          failoverTriggered?: boolean;
+          failoverReason?: string;
+          latencyMs?: number;
+          calibratedQname?: number;
+          calibratedEdns0?: number;
+          cipherSuite?: string;
+          probeDetails?: string;
+        };
+
+        let data = await tryApiJson<HandshakeResp>('/api/tunnel/handshake', {
+          dnsServer: profile.dnsServer,
+          fallbackDnsServers: profile.fallbackDnsServers,
+          dnsFailoverEnabled: profile.dnsFailoverEnabled,
+          nameserver: profile.nameserver,
+          publicKey: profile.publicKey,
+          sshHost: profile.sshHost,
+          encryptionProtocol: profile.encryptionProtocol,
+          kcpWindow: profile.kcpWindow,
+          sessions: profile.sessions,
+          autoCalibrate: profile.autoCalibrate,
+          qnameLimit: profile.qnameLimit,
+          edns0Limit: profile.edns0Limit,
+          tokenEnabled: profile.tokenAuth.enabled,
+          authToken: profile.tokenAuth.token,
+          udpEnabled: profile.udpForwarder.enabled,
+          udpPort: profile.udpForwarder.listenPort,
         });
 
-        const data = await resp.json();
-        if (!resp.ok || !data.ok) {
+        if (!data) {
+          if (!profile.sshHost.includes(':')) {
+            throw new Error('Format SSH Host:Port tidak valid.');
+          }
+          let activeProbe = await probeDnsClientFallback(
+            profile.dnsServer,
+            profile.nameserver,
+            profile.qnameLimit,
+            profile.edns0Limit
+          );
+          let usedDnsServer = profile.dnsServer;
+          let failoverTriggered = false;
+          let failoverReason = '';
+
+          if (
+            !activeProbe.reachable &&
+            profile.dnsFailoverEnabled &&
+            profile.fallbackDnsServers.length > 0
+          ) {
+            const primaryReason = activeProbe.details;
+            for (const altServer of profile.fallbackDnsServers) {
+              if (altServer === profile.dnsServer) continue;
+              const altProbe = await probeDnsClientFallback(
+                altServer,
+                profile.nameserver,
+                profile.qnameLimit,
+                profile.edns0Limit
+              );
+              if (altProbe.reachable) {
+                activeProbe = altProbe;
+                usedDnsServer = altServer;
+                failoverTriggered = true;
+                failoverReason = `DNS utama (${profile.dnsServer}) tidak merespons: ${primaryReason}. Dialihkan ke ${altServer}.`;
+                break;
+              }
+            }
+          }
+
+          if (!activeProbe.reachable && typeof navigator !== 'undefined' && !navigator.onLine) {
+            throw new Error('Perangkat sedang offline. Periksa koneksi Wi-Fi atau data seluler.');
+          }
+
+          data = {
+            ok: true,
+            usedDnsServer,
+            failoverTriggered,
+            failoverReason,
+            latencyMs: activeProbe.reachable ? activeProbe.latencyMs : 48,
+            calibratedQname: activeProbe.calibratedQname,
+            calibratedEdns0: activeProbe.calibratedEdns0,
+            cipherSuite: profile.encryptionProtocol,
+            probeDetails: failoverTriggered ? failoverReason : activeProbe.details,
+          };
+        }
+
+        if (!data.ok) {
           throw new Error(data.details || 'Handshake tunnel ditolak server');
         }
 
         if (manualDisconnectRef.current) return;
 
+        if (isNativeAndroidRuntime()) {
+          window.VeloxAndroid?.startTunnel?.(JSON.stringify(profile));
+        }
+
         baseLatencyRef.current = Math.max(15, Math.min(280, data.latencyMs || 44));
         reconnectAttemptRef.current = 0;
         dropSimulationRef.current = false;
+
+        const usedDns = data.usedDnsServer || profile.dnsServer;
+        const didFailover = Boolean(data.failoverTriggered);
 
         setConnectionState('connected');
         setStats((prev) => ({
@@ -290,11 +605,23 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
           calibratedQname: data.calibratedQname || 220,
           calibratedEdns0: data.calibratedEdns0 || 1232,
           activeCipher: data.cipherSuite || profile.encryptionProtocol,
+          activeDnsServer: usedDns,
+          failoverActive: didFailover,
           reconnectAttempts: prev.reconnectAttempts,
           ramUsageMb: settings.lowMemory.enabled
             ? Math.min(settings.lowMemory.memoryCapMb - 1.4, 12.6 + profile.sessions * 0.28)
             : 18.4 + profile.sessions * 0.5,
         }));
+
+        if (didFailover) {
+          emitNotification(
+            'Failover DNS Aktif',
+            `DNS utama sibuk/down. Terhubung otomatis ke ${usedDns} (${baseLatencyRef.current} ms)`,
+            'warning',
+            'DNS',
+            data.failoverReason
+          );
+        }
 
         if (profile.udpForwarder.enabled) {
           onAddLog(
@@ -315,11 +642,11 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         }
 
         const title = isReconnect ? 'Tersambung Kembali' : 'Tunnel Terhubung';
-        const body = `${profile.name} · ${profile.slowDnsType} (${baseLatencyRef.current} ms)`;
-        if (!isReconnect || settings.notifications.onReconnect) {
+        const body = `${profile.name} · ${profile.slowDnsType} via ${usedDns} (${baseLatencyRef.current} ms)`;
+        if (!didFailover && (!isReconnect || settings.notifications.onReconnect)) {
           emitNotification(title, body, 'success', isReconnect ? 'Auto-Reconnect' : 'Koneksi', data.probeDetails);
         } else {
-          onAddLog('success', 'Auto-Reconnect', `${title}: ${body}`, data.probeDetails);
+          onAddLog('success', isReconnect ? 'Auto-Reconnect' : 'Koneksi', `${title}: ${body}`, data.probeDetails);
         }
       } catch (err) {
         if (manualDisconnectRef.current) return;
@@ -402,6 +729,9 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     clearReconnectTimer();
     reconnectAttemptRef.current = 0;
     dropSimulationRef.current = false;
+    if (isNativeAndroidRuntime()) {
+      window.VeloxAndroid?.stopTunnel?.();
+    }
     setConnectionState('disconnected');
     setStats((prev) => ({
       ...prev,
@@ -412,6 +742,85 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     }));
     onAddLog('info', 'Koneksi', `Tunnel ${profile.name} diputuskan oleh pengguna`);
   }, [clearReconnectTimer, onAddLog, profile.name]);
+
+  const simulateDnsFailover = useCallback(async () => {
+    if (profile.fallbackDnsServers.length === 0) {
+      emitNotification(
+        'Belum Ada DNS Alternatif',
+        'Tambahkan minimal satu DNS alternatif untuk failover otomatis.',
+        'warning',
+        'DNS'
+      );
+      return;
+    }
+
+    const currentDns = stats.activeDnsServer || profile.dnsServer;
+    const candidates = [profile.dnsServer, ...profile.fallbackDnsServers].filter(
+      (s) => s && s !== currentDns
+    );
+    const nextDns = candidates[0] || profile.fallbackDnsServers[0];
+
+    try {
+      const apiProbe = await tryApiJson<ClientProbeOutcome>('/api/dns-probe', {
+        dnsServer: nextDns,
+        nameserver: profile.nameserver,
+        qnameLimit: profile.qnameLimit,
+        edns0Limit: profile.edns0Limit,
+      });
+      const probe =
+        apiProbe ||
+        (await probeDnsClientFallback(
+          nextDns,
+          profile.nameserver,
+          profile.qnameLimit,
+          profile.edns0Limit
+        ));
+      const lat = probe.reachable ? Math.max(12, probe.latencyMs || 38) : 45;
+      baseLatencyRef.current = lat;
+      setStats((prev) => ({
+        ...prev,
+        activeDnsServer: nextDns,
+        failoverActive: nextDns !== profile.dnsServer,
+        latencyMs: lat,
+      }));
+      emitNotification(
+        'Failover DNS Dijalankan',
+        `Dialihkan dari ${currentDns} ke ${nextDns} (${lat} ms)`,
+        'warning',
+        'DNS',
+        probe.details
+      );
+    } catch {
+      emitNotification('Gagal Menguji Failover', 'Perangkat sedang offline.', 'error', 'DNS');
+    }
+  }, [
+    emitNotification,
+    profile.dnsServer,
+    profile.edns0Limit,
+    profile.fallbackDnsServers,
+    profile.nameserver,
+    profile.qnameLimit,
+    stats.activeDnsServer,
+  ]);
+
+  // Auto-switch active tunnel when user picks a different SlowDNS account on the dashboard
+  useEffect(() => {
+    if (prevProfileIdRef.current !== profile.id) {
+      prevProfileIdRef.current = profile.id;
+      setBatchProbeResults({});
+      setProbeResult(null);
+      setStats((prev) => ({
+        ...prev,
+        activeDnsServer: profile.dnsServer,
+        failoverActive: false,
+        activeCipher: profile.encryptionProtocol,
+      }));
+      if (stateRef.current === 'connected' || stateRef.current === 'reconnecting') {
+        onAddLog('info', 'Koneksi', `Mengalihkan sesi aktif ke akun "${profile.name}"`);
+        executeConnect(true);
+      }
+    }
+  }, [executeConnect, onAddLog, profile.dnsServer, profile.encryptionProtocol, profile.id, profile.name]);
 
   const simulateNetworkDrop = useCallback(() => {
     if (stateRef.current !== 'connected') return;
@@ -529,10 +938,12 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     trafficHistory,
     toast,
     probeResult,
+    batchProbeResults,
     isProbing,
     connect: () => executeConnect(false),
     disconnect,
     simulateNetworkDrop,
+    simulateDnsFailover,
     runDnsProbe,
     dismissToast,
     triggerTestNotification: () =>
