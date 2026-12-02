@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "VeloxDNS — SlowDNS & DNSTT Tunnel",
+  "short_name": "VeloxDNS",
+  "description": "Aplikasi Android ringan untuk SlowDNS & DNSTT tunneling dengan kustomisasi DNS, UDP forwarder, autentikasi token, dan auto-reconnect.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#141013",
+  "background_color": "#141013",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
