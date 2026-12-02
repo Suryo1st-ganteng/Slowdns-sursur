@@ -61,8 +61,26 @@ jobs:
           EOF
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a" "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a"
           cd /tmp/dnstt
-          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" ./dnstt-client
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" ./dnstt-client
+          NDK_BIN=""
+          if [ -n "${ANDROID_NDK_LATEST_HOME:-}" ] && [ -d "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            NDK_BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+            LATEST_NDK=$(find "$ANDROID_HOME/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+            if [ -n "$LATEST_NDK" ] && [ -d "$LATEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+              NDK_BIN="$LATEST_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            fi
+          fi
+          if [ -n "$NDK_BIN" ]; then
+            echo "Building dnstt-client with Android NDK: $NDK_BIN"
+            CC_ARM64=$(find "$NDK_BIN" -maxdepth 1 -name "aarch64-linux-android*-clang" | sort -V | tail -n 1)
+            CC_ARM32=$(find "$NDK_BIN" -maxdepth 1 -name "armv7a-linux-androideabi*-clang" | sort -V | tail -n 1)
+            CGO_ENABLED=1 CC="$CC_ARM64" GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" ./dnstt-client
+            CGO_ENABLED=1 CC="$CC_ARM32" GOOS=android GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" ./dnstt-client
+          else
+            echo "Android NDK not found; falling back to pure-Go static binaries"
+            CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libdnstt.so" ./dnstt-client
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/armeabi-v7a/libdnstt.so" ./dnstt-client
+          fi
           ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/"*"/libdnstt.so"
 
       - name: Setup JDK 17 (Required for AGP 8+)

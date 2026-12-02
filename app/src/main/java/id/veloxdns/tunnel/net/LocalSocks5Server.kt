@@ -22,9 +22,11 @@ import java.util.concurrent.atomic.AtomicLong
 class LocalSocks5Server(
     private val listenPort: Int = 10808,
     private val sshSession: Session,
-    private val udpRelayEnabled: Boolean = true
+    private val udpRelayEnabled: Boolean = true,
+    private val onFirstDnsQuery: (() -> Unit)? = null
 ) {
     private val running = AtomicBoolean(false)
+    private val firstDnsNotified = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
     private var executor: ExecutorService? = null
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
@@ -36,6 +38,7 @@ class LocalSocks5Server(
     fun start() {
         stop()
         running.set(true)
+        firstDnsNotified.set(false)
         val pool = Executors.newCachedThreadPool { r ->
             Thread(r, "oyrus-socks5").apply { isDaemon = true }
         }
@@ -105,7 +108,6 @@ class LocalSocks5Server(
             val methods = ByteArray(nMethods)
             input.readFully(methods)
 
-            // NO AUTHENTICATION REQUIRED (0x00)
             output.write(byteArrayOf(0x05, 0x00))
             output.flush()
 
@@ -178,11 +180,20 @@ class LocalSocks5Server(
                 client.close()
                 return
             }
+            val targetHost = if (destPort == 53 && (destHost == "198.18.0.2" || destHost == "10.8.0.1")) {
+                "1.1.1.1"
+            } else {
+                destHost
+            }
             val ch = sshSession.openChannel("direct-tcpip") as ChannelDirectTCPIP
-            ch.setHost(destHost)
+            ch.setHost(targetHost)
             ch.setPort(destPort)
-            ch.connect(12_000)
+            ch.connect(15_000)
             channel = ch
+
+            if (destPort == 53 && firstDnsNotified.compareAndSet(false, true)) {
+                onFirstDnsQuery?.invoke()
+            }
 
             val sshIn = ch.inputStream
             val sshOut = ch.outputStream
@@ -223,7 +234,6 @@ class LocalSocks5Server(
         activeUdpSockets.add(relaySocket)
         val boundPort = relaySocket.localPort
 
-        // Reply bound UDP address 127.0.0.1:boundPort
         controlOut.write(
             byteArrayOf(
                 0x05, 0x00, 0x00, 0x01,
@@ -252,11 +262,10 @@ class LocalSocks5Server(
             }
         }
 
-        // RFC 1928: keep UDP association alive as long as TCP control socket stays open
         try {
             val tmp = ByteArray(256)
             while (running.get() && controlIn.read(tmp) != -1) {
-                // ignore
+                // Keep RFC 1928 UDP association open while control TCP connection stays alive
             }
         } catch (_: Exception) {
         } finally {
@@ -319,9 +328,12 @@ class LocalSocks5Server(
         if (destPort == 53) {
             val dnsTarget = if (destHost == "198.18.0.2" || destHost == "10.8.0.1") "1.1.1.1" else destHost
             val responsePayload = resolveDnsOverSshTcp(dnsTarget, payload)
-                ?: resolveDnsOverSshTcp("1.1.1.1", payload)
+                ?: resolveDnsOverSshTcp("8.8.8.8", payload)
                 ?: resolveDnsDirectBypassed(dnsTarget, payload)
             if (responsePayload != null) {
+                if (firstDnsNotified.compareAndSet(false, true)) {
+                    onFirstDnsQuery?.invoke()
+                }
                 sendSocks5UdpReply(relaySocket, clientAddr, headerPrefix, responsePayload)
             }
             return
@@ -342,7 +354,7 @@ class LocalSocks5Server(
             ch = sshSession.openChannel("direct-tcpip") as ChannelDirectTCPIP
             ch.setHost(dnsHost)
             ch.setPort(53)
-            ch.connect(6_000)
+            ch.connect(12_000)
 
             val out = ch.outputStream
             val tcpQuery = ByteArray(2 + query.size)
@@ -375,7 +387,7 @@ class LocalSocks5Server(
     private fun relayDirectBypassedUdp(host: String, port: Int, payload: ByteArray): ByteArray? {
         var ds: DatagramSocket? = null
         return try {
-            ds = DatagramSocket().apply { soTimeout = 3_500 }
+            ds = DatagramSocket().apply { soTimeout = 4_000 }
             val addr = InetAddress.getByName(host)
             ds.send(DatagramPacket(payload, payload.size, addr, port))
             val respBuf = ByteArray(4096)

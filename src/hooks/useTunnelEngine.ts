@@ -286,6 +286,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
   const prevNativeStatusRef = useRef<string>('disconnected');
   const prevNativeRxRef = useRef<number>(0);
   const prevNativeTxRef = useRef<number>(0);
+  const lastNativeLogSeqRef = useRef<number>(0);
 
   useEffect(() => {
     stateRef.current = connectionState;
@@ -449,11 +450,18 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
       clearReconnectTimer();
       manualDisconnectRef.current = false;
 
-      if (!profile.dnsServer.trim() || !profile.nameserver.trim()) {
+      const cleanDns = profile.dnsServer.replace(/\s+/g, '');
+      const cleanNs = profile.nameserver.replace(/\s+/g, '');
+      const cleanPubKey = profile.publicKey.replace(/\s+/g, '');
+      const isSlowDnsMethod = profile.method === 'SlowDNS';
+
+      if (!cleanDns || (isSlowDnsMethod && !cleanNs)) {
         setConnectionState('error');
         emitNotification(
           'Konfigurasi Tidak Lengkap',
-          'Isi alamat DNS dan Nameserver (NS) terlebih dahulu.',
+          isSlowDnsMethod
+            ? 'Isi alamat DNS dan Nameserver (NS) terlebih dahulu.'
+            : 'Isi alamat DNS terlebih dahulu.',
           'error',
           'Konfigurasi'
         );
@@ -471,7 +479,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         return;
       }
 
-      if (!isValidHexKey(profile.publicKey)) {
+      if ((isSlowDnsMethod || cleanPubKey.length > 0) && !isValidHexKey(cleanPubKey)) {
         setConnectionState('error');
         emitNotification(
           'Kunci Publik Tidak Valid',
@@ -493,13 +501,31 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         return;
       }
 
+      if (isNativeAndroidRuntime()) {
+        const nativeProfile: TunnelProfile = {
+          ...profile,
+          dnsServer: cleanDns,
+          nameserver: cleanNs,
+          publicKey: cleanPubKey,
+          fallbackDnsServers: profile.fallbackDnsServers
+            .map((s) => s.replace(/\s+/g, ''))
+            .filter(Boolean),
+        };
+        prevNativeStatusRef.current = 'connecting';
+        prevNativeRxRef.current = 0;
+        prevNativeTxRef.current = 0;
+        setConnectionState('connecting');
+        window.VeloxAndroid?.startTunnel?.(JSON.stringify(nativeProfile));
+        return;
+      }
+
       if (profile.autoCalibrate) {
         setConnectionState('calibrating');
         onAddLog(
           'info',
           'DNS',
           'Kalibrasi otomatis batas QNAME & EDNS0 dimulai',
-          `Target NS: ${profile.nameserver} · Window KCP: ${profile.kcpWindow}`
+          `Target NS: ${cleanNs} · Window KCP: ${profile.kcpWindow}`
         );
       } else {
         setConnectionState('connecting');
@@ -520,11 +546,11 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         };
 
         let data = await tryApiJson<HandshakeResp>('/api/tunnel/handshake', {
-          dnsServer: profile.dnsServer,
+          dnsServer: cleanDns,
           fallbackDnsServers: profile.fallbackDnsServers,
           dnsFailoverEnabled: profile.dnsFailoverEnabled,
-          nameserver: profile.nameserver,
-          publicKey: profile.publicKey,
+          nameserver: cleanNs,
+          publicKey: cleanPubKey,
           sshHost: profile.sshHost,
           encryptionProtocol: profile.encryptionProtocol,
           kcpWindow: profile.kcpWindow,
@@ -539,16 +565,16 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         });
 
         if (!data) {
-          if (!profile.sshHost.includes(':')) {
+          if (!isSlowDnsMethod && !profile.sshHost.includes(':')) {
             throw new Error('Format SSH Host:Port tidak valid.');
           }
           let activeProbe = await probeDnsClientFallback(
-            profile.dnsServer,
-            profile.nameserver,
+            cleanDns,
+            cleanNs,
             profile.qnameLimit,
             profile.edns0Limit
           );
-          let usedDnsServer = profile.dnsServer;
+          let usedDnsServer = cleanDns;
           let failoverTriggered = false;
           let failoverReason = '';
 
@@ -559,10 +585,10 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
           ) {
             const primaryReason = activeProbe.details;
             for (const altServer of profile.fallbackDnsServers) {
-              if (altServer === profile.dnsServer) continue;
+              if (altServer === cleanDns) continue;
               const altProbe = await probeDnsClientFallback(
                 altServer,
-                profile.nameserver,
+                cleanNs,
                 profile.qnameLimit,
                 profile.edns0Limit
               );
@@ -570,7 +596,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
                 activeProbe = altProbe;
                 usedDnsServer = altServer;
                 failoverTriggered = true;
-                failoverReason = `DNS utama (${profile.dnsServer}) tidak merespons: ${primaryReason}. Dialihkan ke ${altServer}.`;
+                failoverReason = `DNS utama (${cleanDns}) tidak merespons: ${primaryReason}. Dialihkan ke ${altServer}.`;
                 break;
               }
             }
@@ -598,21 +624,6 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
         }
 
         if (manualDisconnectRef.current) return;
-
-        if (isNativeAndroidRuntime()) {
-          prevNativeStatusRef.current = 'connecting';
-          prevNativeRxRef.current = 0;
-          prevNativeTxRef.current = 0;
-          setConnectionState('connecting');
-          window.VeloxAndroid?.startTunnel?.(JSON.stringify(profile));
-          onAddLog(
-            'info',
-            'Koneksi',
-            `Memulai VPN sistem Android (Oyrus dnst) untuk ${profile.name}`,
-            `Menyiapkan dnstt + SSH + tun2socks via ${profile.dnsServer}`
-          );
-          return;
-        }
 
         baseLatencyRef.current = Math.max(15, Math.min(280, data.latencyMs || 44));
         reconnectAttemptRef.current = 0;
@@ -925,7 +936,28 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
             failover?: boolean;
             rxBytes?: number;
             txBytes?: number;
+            logs?: Array<{
+              seq?: number;
+              level?: LogLevel;
+              category?: LogCategory;
+              message?: string;
+            }>;
           };
+
+          if (Array.isArray(nativeStatus.logs)) {
+            for (const entry of nativeStatus.logs) {
+              const seq = Number(entry.seq || 0);
+              if (seq > lastNativeLogSeqRef.current && entry.message) {
+                lastNativeLogSeqRef.current = seq;
+                onAddLog(
+                  entry.level || 'info',
+                  entry.category || 'Koneksi',
+                  entry.message
+                );
+              }
+            }
+          }
+
           const nState = nativeStatus.state || 'disconnected';
           const rxTotal = Number(nativeStatus.rxBytes || 0);
           const txTotal = Number(nativeStatus.txBytes || 0);
