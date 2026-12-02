@@ -16,13 +16,18 @@ export function loadProfiles(): TunnelProfile[] {
     if (!raw) return DEFAULT_PROFILES;
     const parsed = JSON.parse(raw) as TunnelProfile[];
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_PROFILES;
-    return parsed.map((p) => ({
-      ...p,
-      fallbackDnsServers: Array.isArray(p.fallbackDnsServers)
-        ? p.fallbackDnsServers
-        : ['8.8.8.8', 'https://cloudflare-dns.com/dns-query'],
-      dnsFailoverEnabled: p.dnsFailoverEnabled ?? true,
-    }));
+    return parsed.map((p) => {
+      if (p.id === 'prof-slowdns-rx') {
+        return DEFAULT_PROFILES[0];
+      }
+      return {
+        ...p,
+        fallbackDnsServers: Array.isArray(p.fallbackDnsServers)
+          ? p.fallbackDnsServers
+          : ['8.8.8.8', 'https://cloudflare-dns.com/dns-query'],
+        dnsFailoverEnabled: p.dnsFailoverEnabled ?? true,
+      };
+    });
   } catch {
     return DEFAULT_PROFILES;
   }

@@ -124,7 +124,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   // Quick add account inline form state
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [qaName, setQaName] = useState('');
-  const [qaDns, setQaDns] = useState('1.1.1.1');
+  const [qaDns, setQaDns] = useState('');
   const [qaNs, setQaNs] = useState('');
   const [qaPubKey, setQaPubKey] = useState('');
   const [qaSshHost, setQaSshHost] = useState('');
@@ -133,6 +133,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Fallback DNS add state
   const [newFallbackDns, setNewFallbackDns] = useState('');
+
+  // Focus tracker so instruction text on SlowDNS account columns disappears immediately when clicked
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const hint = (field: string, text: string) => (focusedField === field ? '' : text);
+  const bindFocus = (field: string) => ({
+    onFocus: () => setFocusedField(field),
+    onBlur: () => setFocusedField((prev) => (prev === field ? null : prev)),
+  });
 
   useEffect(() => {
     if (!typeMenuOpen) return;
@@ -182,6 +190,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     };
     onAddProfile(created);
     setQaName('');
+    setQaDns('');
     setQaNs('');
     setQaPubKey('');
     setQaSshHost('');
@@ -313,35 +322,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 type="text"
                 value={qaName}
                 onChange={(e) => setQaName(e.target.value)}
-                placeholder="Nama akun (mis. 11 des slow)"
+                {...bindFocus('qaName')}
+                placeholder={hint('qaName', 'Petunjuk: Isi nama bebas akun SlowDNS (mis. Server SG)')}
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
               />
               <input
                 type="text"
                 value={qaDns}
                 onChange={(e) => setQaDns(e.target.value)}
-                placeholder="DNS Utama (mis. 1.1.1.1)"
+                {...bindFocus('qaDns')}
+                placeholder={hint('qaDns', 'Petunjuk: Isi DNS Utama (mis. 1.1.1.1 atau https://...)')}
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
               />
               <input
                 type="text"
                 value={qaNs}
                 onChange={(e) => setQaNs(e.target.value)}
-                placeholder="NS (mis. dns10.domain.id)"
+                {...bindFocus('qaNs')}
+                placeholder={hint('qaNs', 'Petunjuk: Isi domain Nameserver / NS dari server')}
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
               />
               <input
                 type="text"
                 value={qaPubKey}
                 onChange={(e) => setQaPubKey(e.target.value)}
-                placeholder="Kunci publik (kosong = buat otomatis)"
+                {...bindFocus('qaPubKey')}
+                placeholder={hint('qaPubKey', 'Petunjuk: Tempel Public Key hex (kosong = buat otomatis)')}
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
               />
               <input
                 type="text"
                 value={qaSshHost}
                 onChange={(e) => setQaSshHost(e.target.value)}
-                placeholder="SSH Host:Port (mis. vpn.id:53)"
+                {...bindFocus('qaSshHost')}
+                placeholder={hint('qaSshHost', 'Petunjuk: Isi Host:Port SSH (mis. server.anda:53)')}
                 className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF]"
               />
               <div className="grid grid-cols-2 gap-2">
@@ -349,14 +363,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type="text"
                   value={qaSshUser}
                   onChange={(e) => setQaSshUser(e.target.value)}
-                  placeholder="Username"
+                  {...bindFocus('qaSshUser')}
+                  placeholder={hint('qaSshUser', 'Petunjuk: Username SSH')}
                   className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
                 />
                 <input
                   type="password"
                   value={qaSshPass}
                   onChange={(e) => setQaSshPass(e.target.value)}
-                  placeholder="Kata sandi"
+                  {...bindFocus('qaSshPass')}
+                  placeholder={hint('qaSshPass', 'Petunjuk: Password SSH')}
                   className="w-full min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#1D171B] border border-[#DFD2D8] dark:border-[#41333B] text-xs text-[#1E161A] dark:text-[#F4ECEF]"
                 />
               </div>
@@ -873,7 +889,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="text"
               value={profile.dnsServer}
               onChange={(e) => onUpdateProfile({ dnsServer: e.target.value })}
-              placeholder="1.1.1.1 atau https://dns.google/dns-query"
+              {...bindFocus('dns-server')}
+              placeholder={hint(
+                'dns-server',
+                'Petunjuk: Isi IP/URL DNS utama (mis. 1.1.1.1 atau https://...)'
+              )}
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
             />
             <p className="mt-1.5 text-[11px] leading-relaxed text-[#7D6D75] dark:text-[#9F8D96]">
@@ -1023,7 +1043,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     handleAddFallbackDns();
                   }
                 }}
-                placeholder="Tambah DNS alternatif (8.8.8.8 / https://...)"
+                {...bindFocus('newFallbackDns')}
+                placeholder={hint(
+                  'newFallbackDns',
+                  'Petunjuk: Isi DNS alternatif bila DNS utama sibuk (mis. 8.8.8.8)'
+                )}
                 className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-xs font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
               />
               <button
@@ -1064,7 +1088,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="text"
               value={profile.nameserver}
               onChange={(e) => onUpdateProfile({ nameserver: e.target.value })}
-              placeholder="dns10.example.web.id"
+              {...bindFocus('ns-domain')}
+              placeholder={hint(
+                'ns-domain',
+                'Petunjuk: Isi domain Nameserver (NS) dari server SlowDNS Anda'
+              )}
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
             />
           </div>
@@ -1092,14 +1120,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="text"
               value={profile.publicKey}
               onChange={(e) => onUpdateProfile({ publicKey: e.target.value })}
-              placeholder="5249f47e639a404f..."
+              {...bindFocus('public-key')}
+              placeholder={hint(
+                'public-key',
+                'Petunjuk: Tempel Public Key hex (32–128 karakter) dari server'
+              )}
               className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border text-sm font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none ${
-                keyValid
+                profile.publicKey.trim() === '' || keyValid
                   ? 'border-[#DFD2D8] dark:border-[#41333B] focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]'
                   : 'border-rose-500'
               }`}
             />
-            {!keyValid && (
+            {profile.publicKey.trim() !== '' && !keyValid && (
               <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
                 Kunci publik harus berupa heksadesimal 32–128 karakter.
               </p>
@@ -1131,7 +1163,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               type="text"
               value={profile.sshHost}
               onChange={(e) => onUpdateProfile({ sshHost: e.target.value })}
-              placeholder="vpn10.example.web.id:53"
+              {...bindFocus('ssh-host')}
+              placeholder={hint(
+                'ssh-host',
+                'Petunjuk: Isi Host dan Port SSH tujuan (mis. server-anda.com:53)'
+              )}
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm font-mono text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
             />
             <p className="mt-1 text-[11px] text-[#7D6D75] dark:text-[#9F8D96]">
@@ -1152,6 +1188,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 type="text"
                 value={profile.sshUsername}
                 onChange={(e) => onUpdateProfile({ sshUsername: e.target.value })}
+                {...bindFocus('ssh-user')}
+                placeholder={hint('ssh-user', 'Petunjuk: Isi username SSH akun Anda')}
                 className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
               />
             </div>
@@ -1169,6 +1207,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   value={profile.sshPassword}
                   onChange={(e) => onUpdateProfile({ sshPassword: e.target.value })}
+                  {...bindFocus('ssh-pass')}
+                  placeholder={hint('ssh-pass', 'Petunjuk: Isi kata sandi SSH akun Anda')}
                   className="w-full min-h-[46px] pl-3.5 pr-11 py-2.5 rounded-xl bg-[#FBF9FA] dark:bg-[#141013] border border-[#DFD2D8] dark:border-[#41333B] text-sm text-[#1E161A] dark:text-[#F4ECEF] focus:outline-none focus:border-[#8E3B5B] dark:focus:border-[#E8A0B8]"
                 />
                 <button
