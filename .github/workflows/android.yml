@@ -13,10 +13,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
 
@@ -31,9 +31,10 @@ jobs:
           rm -rf app/src/main/assets/assets/aistudio
 
       - name: Setup Go 1.23 (for dnstt-client)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: '1.23'
+          cache: false
 
       - name: Build dnstt-client Native Binaries (arm64-v8a & armeabi-v7a)
         run: |
@@ -65,7 +66,7 @@ jobs:
           ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/"*"/libdnstt.so"
 
       - name: Setup JDK 17 (Required for AGP 8+)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -85,9 +86,10 @@ jobs:
           javap -cp /tmp/aar-check/classes.jar hev.htproxy.TProxyService
 
       - name: Setup Gradle 8.9
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
+          cache-provider: basic
 
       - name: Generate Release Signing Keystore
         run: |
@@ -118,7 +120,7 @@ jobs:
           cp "$APK_PATH" dist-apk/Oyrus-dnst-v1.1.0-Android12.apk
 
       - name: Upload Signed APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Oyrus-dnst-v1.1.0-Android12
           path: dist-apk/Oyrus-dnst-v1.1.0-Android12.apk
