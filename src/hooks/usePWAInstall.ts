@@ -59,18 +59,34 @@ export function usePWAInstall() {
 }
 
 export function useOnlineStatus(): boolean {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const readStatus = () => {
+    if (typeof window !== 'undefined') {
+      const bridge = (
+        window as unknown as {
+          VeloxAndroid?: {
+            isNativeAndroid?: () => boolean;
+            isNetworkOnline?: () => boolean;
+          };
+        }
+      ).VeloxAndroid;
+      if (bridge?.isNativeAndroid?.()) {
+        return bridge.isNetworkOnline ? bridge.isNetworkOnline() : true;
+      }
+    }
+    return typeof navigator !== 'undefined' ? navigator.onLine : true;
+  };
+
+  const [isOnline, setIsOnline] = useState<boolean>(readStatus);
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
+    const sync = () => setIsOnline(readStatus());
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    const timer = window.setInterval(sync, 2500);
     return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+      window.clearInterval(timer);
     };
   }, []);
 

@@ -13,9 +13,11 @@ import { isValidHexKey } from '../utils/cryptoConfig';
 
 interface VeloxAndroidBridge {
   isNativeAndroid?: () => boolean;
+  isNetworkOnline?: () => boolean;
   startTunnel?: (configJson: string) => boolean;
   stopTunnel?: () => boolean;
   getTunnelStatusJson?: () => string;
+  probeDnsServersJson?: (serversJson: string, nameserver: string) => string;
 }
 
 declare global {
@@ -64,7 +66,7 @@ async function probeDnsClientFallback(
     (nameserver || 'one.one.one.one').trim().replace(/^https?:\/\//, '').split('/')[0] ||
     'cloudflare.com';
 
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (isNativeAndroidRuntime() && window.VeloxAndroid?.isNetworkOnline && !window.VeloxAndroid.isNetworkOnline()) {
     return {
       ok: false,
       reachable: false,
@@ -73,7 +75,7 @@ async function probeDnsClientFallback(
       server,
       calibratedQname: baseQname,
       calibratedEdns0: baseEdns0,
-      details: 'Perangkat sedang offline (tidak ada koneksi jaringan).',
+      details: 'Tidak ada jaringan Wi-Fi atau seluler yang aktif.',
     };
   }
 
@@ -352,12 +354,30 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
       `Utama: ${profile.dnsServer} · NS: ${profile.nameserver}`
     );
     try {
-      const apiData = await tryApiJson<{ results?: ClientProbeOutcome[] }>('/api/dns-probe-batch', {
-        servers: allServers,
-        nameserver: profile.nameserver,
-        qnameLimit: profile.qnameLimit,
-        edns0Limit: profile.edns0Limit,
-      });
+      let nativeResults: ClientProbeOutcome[] | null = null;
+      if (isNativeAndroidRuntime() && window.VeloxAndroid?.probeDnsServersJson) {
+        try {
+          const nativeRaw = window.VeloxAndroid.probeDnsServersJson(
+            JSON.stringify(allServers),
+            profile.nameserver
+          );
+          const parsed = JSON.parse(nativeRaw) as { results?: ClientProbeOutcome[] };
+          if (Array.isArray(parsed.results) && parsed.results.length > 0) {
+            nativeResults = parsed.results;
+          }
+        } catch {
+          nativeResults = null;
+        }
+      }
+
+      const apiData = nativeResults
+        ? { results: nativeResults }
+        : await tryApiJson<{ results?: ClientProbeOutcome[] }>('/api/dns-probe-batch', {
+            servers: allServers,
+            nameserver: profile.nameserver,
+            qnameLimit: profile.qnameLimit,
+            edns0Limit: profile.edns0Limit,
+          });
 
       const results: ClientProbeOutcome[] = Array.isArray(apiData?.results)
         ? apiData.results
@@ -878,9 +898,12 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     }
   }, [emitNotification, scheduleReconnect, settings.autoReconnect.enabled, settings.notifications.onDisconnect]);
 
-  // Real browser online/offline network change monitoring
+  // Real browser online/offline network change monitoring (on Android, SlowDnsVpnService handles network callbacks natively)
   useEffect(() => {
     const handleOffline = () => {
+      if (isNativeAndroidRuntime() && window.VeloxAndroid?.isNetworkOnline?.()) {
+        return;
+      }
       if (settings.notifications.onNetworkChange) {
         emitNotification(
           'Status Jaringan Berubah',
@@ -889,7 +912,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
           'Sistem'
         );
       }
-      if (stateRef.current === 'connected') {
+      if (!isNativeAndroidRuntime() && stateRef.current === 'connected') {
         if (settings.autoReconnect.enabled) {
           scheduleReconnect('Perangkat offline');
         } else {
@@ -899,6 +922,7 @@ export function useTunnelEngine({ profile, settings, onAddLog }: UseTunnelEngine
     };
 
     const handleOnline = () => {
+      if (isNativeAndroidRuntime()) return;
       if (settings.notifications.onNetworkChange) {
         emitNotification(
           'Jaringan Kembali Aktif',
