@@ -6,7 +6,7 @@ VeloxDNS adalah aplikasi **SlowDNS & DNSTT Tunnel** ringan dengan antarmuka mode
 
 ## Persyaratan Build
 
-- **Android Minimum**: Android 12 (`minSdk = 31`, `targetSdk = 35`, `compileSdk = 35`)
+- **Android Minimum**: Android 12 (`minSdk = 31`, `targetSdk = 34`, `compileSdk = 34`)
 - **Java / JDK**: JDK 17 (diperlukan untuk Android Gradle Plugin `8.7.3`)
 - **Gradle**: Gradle `8.9`
 - **Node.js**: Node.js `22+` (untuk mengompilasi antarmuka Web/React ke `dist/` dan server Express opsional)
@@ -19,10 +19,11 @@ Repository ini sudah dilengkapi workflow **`.github/workflows/android.yml`**:
 
 1. Push kode ke branch `main` (atau jalankan secara manual lewat tab **Actions -> workflow_dispatch**).
 2. GitHub Actions otomatis:
-   - Menginstal dependensi Node & mengompilasi web (`npm ci && npm run lint && npm run build`).
+   - Menginstal dependensi Node & mengompilasi web (`npm install --legacy-peer-deps && npm run lint && npm run build`).
    - Menyalin hasil build `dist/*` ke `app/src/main/assets/`.
-   - Menyiapkan JDK 17 & Gradle 8.9 lalu menjalankan `gradle assembleDebug --no-daemon`.
-   - Mengunggah artefak **`VeloxDNS-Android12-debug`** (`app/build/outputs/apk/debug/app-debug.apk`).
+   - Menyiapkan JDK 17 & Gradle 8.9, menandatangani APK Release (skema v1/v2/v3), dan memverifikasi manifest + alignment (`zipalign` & `apksigner`).
+   - Mengunggah artefak **`VeloxDNS-v1.0.0-Android12`** (`VeloxDNS-v1.0.0-Android12.apk`).
+3. Untuk menginstal di Android 14 (misalnya Samsung One UI 6): ekstrak file `.zip` hasil unduhan terlebih dahulu, pastikan izin **Instal aplikasi tidak dikenal** aktif untuk File Manager Anda, dan matikan sementara **Auto Blocker / Pemblokir Otomatis** di Pengaturan Keamanan jika diminta.
 
 ---
 

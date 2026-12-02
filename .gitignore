@@ -21,3 +21,5 @@ local.properties
 captures/
 app/build/
 app/src/main/assets/
+dist-apk/
+

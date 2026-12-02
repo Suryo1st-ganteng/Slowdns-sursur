@@ -5,9 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.VpnService
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import id.veloxdns.tunnel.MainActivity
@@ -74,10 +76,16 @@ class SlowDnsVpnService : VpnService() {
 
         userStopped = false
         createNotificationChannel()
-        startForeground(
-            NOTIFICATION_ID,
-            buildNotification("Menghubungkan", "Kalibrasi QNAME & EDNS0 ($dnsType)...")
-        )
+        val initialNotification = buildNotification("Menghubungkan", "Kalibrasi QNAME & EDNS0 ($dnsType)...")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                initialNotification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, initialNotification)
+        }
         registerNetworkWatcher()
         startTunnelSession()
         return START_STICKY
